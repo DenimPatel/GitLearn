@@ -119,7 +119,7 @@ const merge: CommandSpec = {
       return;
     }
     if (args.flags['ff-only'] !== undefined) {
-      throw E.notSomethingWeCanMerge(name);
+      throw E.ffOnlyImpossible();
     }
 
     const base = mergeBase(repo, ours, theirs);

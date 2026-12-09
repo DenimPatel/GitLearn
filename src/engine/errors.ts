@@ -193,7 +193,7 @@ export const E = {
   ffOnlyImpossible: () =>
     new GitError(
       ['fatal: Not possible to fast-forward, aborting.'],
-      1,
+      128,
       [
         'hint: Your branch and the remote have diverged, so --ff-only cannot apply.',
         "hint: Run 'git pull' to merge, or 'git pull --rebase' to replay your commits.",

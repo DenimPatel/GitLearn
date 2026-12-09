@@ -29,6 +29,7 @@ Progress storage deep-validated, flushed on pagehide, cross-tab synced. New plum
 3. `5b42fda` content [IMP-039..050]
 4. `69c332a` quality/ci [IMP-051..061]
 5. Inspector hooks fix + polish [IMP-062 verification fix]
+6. `6539d2e` ff-only/tag-push engine fixes the new suites caught (staged late, landed explicitly)
 
 ## Known remaining items (deliberately not done)
 - `git add -p` stages the first hunk only (documented in-app); a real per-hunk prompt needs interactive input plumbing.

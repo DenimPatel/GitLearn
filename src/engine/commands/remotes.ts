@@ -227,7 +227,23 @@ const push: CommandSpec = {
 
     const localRef = branchRef(branch);
     const localTip = resolveRefToOid(repo, localRef);
-    if (!localTip) throw E.branchNotFound(branch);
+    if (!localTip) {
+      // IMP-052b: `git push origin <tag>` publishes the tag ref itself.
+      const tagName = `refs/tags/${branch}`;
+      const tagRefObj = repo.refs[tagName];
+      if (tagRefObj?.kind === 'direct') {
+        const tagOid = tagRefObj.target;
+        const tagObj = repo.objects[tagOid];
+        const commitTip = tagObj?.type === 'tag' ? tagObj.object : tagOid;
+        transferObjects(repo, origin, commitTip);
+        if (!origin.objects[tagOid] && tagObj) origin.objects[tagOid] = tagObj;
+        origin.refs[tagName] = { kind: 'direct', target: tagOid };
+        out.line(`To ${url}`, ` * [new tag]         ${branch} -> ${branch}`);
+        out.event({ type: 'pushed', ref: tagName, forced: false });
+        return;
+      }
+      throw E.branchNotFound(branch);
+    }
 
     if (!args.positionals.length && !repo.upstream[localRef] && args.flags['set-upstream'] === undefined) {
       throw E.noUpstream(branch);
