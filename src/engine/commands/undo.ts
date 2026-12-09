@@ -303,17 +303,30 @@ const stash: CommandSpec = {
       const wt = worktreeFlat(repo);
       const idx = indexFlat(repo.index);
       const headTree = flatTreeOfCommit(repo, head);
+      // IMP-164: the paths carried as untracked. `-u` carries status's
+      // untracked set; `-a` additionally carries ignored files — real git
+      // removes them on push and restores them ignored on pop, i.e. every
+      // worktree path that is not in the index. All of them must be stored
+      // in the stash tree before they are deleted below.
+      const includeUntracked = args.flags['include-untracked'] !== undefined;
+      const stashAll = args.flags.all !== undefined;
+      const untrackedPaths = includeUntracked || stashAll ? status(repo).untracked : [];
+      const ignoredPaths = stashAll
+        ? Object.keys(wt).filter((p) => idx[p] === undefined && !untrackedPaths.includes(p))
+        : [];
+      const carriedUntracked = [...untrackedPaths, ...ignoredPaths];
       const dirty = [...new Set([...Object.keys(wt), ...Object.keys(idx), ...Object.keys(headTree)])]
         .some((p) => headTree[p] !== wt[p] && (idx[p] !== undefined || headTree[p] !== undefined))
-        || ((args.flags['include-untracked'] !== undefined || args.flags.all !== undefined) && status(repo).untracked.length > 0);
+        || carriedUntracked.length > 0;
       if (!dirty) { out.line('No local changes to save'); return; }
 
       // A stash entry is a real commit whose tree is the dirty working tree, so
       // popping it can reuse the ordinary three-way merge machinery.
       // Intern the dirty working tree as real blobs, then build a tree from them.
+      const carried = new Set(carriedUntracked);
       const tracked: Record<string, string> = {};
       for (const p of Object.keys(wt)) {
-        if (idx[p] !== undefined || headTree[p] !== undefined || args.flags['include-untracked'] !== undefined) {
+        if (idx[p] !== undefined || headTree[p] !== undefined || carried.has(p)) {
           tracked[p] = writeObject(repo, { type: 'blob', content: repo.worktree.files[p] });
         }
       }
@@ -325,17 +338,22 @@ const stash: CommandSpec = {
         type: 'commit', tree, parents: [head],
         author: signature(repo), committer: signature(repo), message,
       });
-      repo.stash.unshift({ oid, message });
+      repo.stash.unshift(carriedUntracked.length ? { oid, message, untracked: carriedUntracked } : { oid, message });
       const keepIndex = args.flags['keep-index'] !== undefined;
-      const stagedBefore = keepIndex ? indexFlat(repo.index) : null;
-      const includedUntracked = args.flags['include-untracked'] !== undefined || args.flags.all !== undefined
-        ? status(repo).untracked : [];
+      const stagedBefore = keepIndex ? idx : null;
       hardResetTo(repo, head);
-      // IMP-085: -u really takes the untracked files WITH the stash.
-      for (const pth of includedUntracked) deleteFile(repo, pth);
+      // IMP-085/IMP-164: -u/-a really take the untracked files WITH the stash
+      // (their content is already in the stash tree above, so pop restores it).
+      for (const pth of carriedUntracked) deleteFile(repo, pth);
       if (keepIndex && stagedBefore) {
         // --keep-index: the staged changes stay staged (and in the worktree).
-        repo.index = indexFromFlat({ ...flatTreeOfCommit(repo, head), ...stagedBefore });
+        // IMP-164: the index is left exactly as it was. A HEAD path missing
+        // from it is a staged deletion and must stay missing — merging the
+        // staged snapshot over HEAD used to resurrect it in index + worktree.
+        repo.index = indexFromFlat({ ...stagedBefore });
+        for (const pth of Object.keys(headTree)) {
+          if (!(pth in stagedBefore)) deleteFile(repo, pth);
+        }
         for (const [pth, blobOid] of Object.entries(stagedBefore)) {
           const blob = repo.objects[blobOid];
           if (blob?.type === 'blob') writeFile(repo, pth, blob.content);
@@ -365,6 +383,17 @@ const stash: CommandSpec = {
         out.line('The stash entry is kept in case you need it again.');
         out.exit(1);
         return;
+      }
+      // IMP-164: paths carried as untracked (-u/-a) come back through the
+      // merge into the index, but real git restores them via the stash's
+      // untracked commit — untracked (or ignored), not staged. The merge
+      // already wrote their content to the worktree; just de-index them,
+      // unless current HEAD tracks the path by now.
+      if (entry.untracked) {
+        const nowHeadTree = flatTreeOfCommit(repo, head);
+        for (const pth of entry.untracked) {
+          if (!(pth in nowHeadTree)) indexRemove(repo.index, pth);
+        }
       }
       if (sub === 'pop') {
         repo.stash.splice(idx, 1);

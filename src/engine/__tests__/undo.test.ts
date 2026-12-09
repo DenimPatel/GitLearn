@@ -120,4 +120,87 @@ describe('stash', () => {
     const r = exec(threeCommits(), 'git stash');
     expect(r.stdout.join('\n')).toContain('No local changes to save');
   });
+
+  // IMP-164: `stash -a` used to delete untracked files it never stored, so
+  // pop could not bring them back. Real git: push removes untracked AND
+  // ignored files; pop restores the deleted tracked file as deleted, the
+  // modification, and the untracked file as untracked, byte-identical.
+  it('stash -a round-trip restores untracked, ignored and the tracked deletion', () => {
+    let w = run([
+      'git init',
+      'echo "a1" > a.txt', 'echo "b1" > b.txt', 'echo "*.log" > .gitignore',
+      'git add .', 'git commit -m "init"',
+      'echo "b2" > b.txt',
+      'rm a.txt',
+      'echo "scratch-content" > scratch.txt',
+      'echo "log-content" > debug.log',
+    ]);
+    const scratchBefore = w.local.worktree.files['scratch.txt'];
+    const logBefore = w.local.worktree.files['debug.log'];
+
+    w = run(['git stash push -a'], w);
+    expect(w.local.stash).toHaveLength(1);
+    expect(fileLines(w, 'a.txt')).toEqual(['a1']); // deleted file restored to HEAD while parked
+    expect(fileLines(w, 'b.txt')).toEqual(['b1']);
+    expect(w.local.worktree.files['scratch.txt']).toBeUndefined();
+    expect(w.local.worktree.files['debug.log']).toBeUndefined(); // -a takes ignored files too
+
+    w = run(['git stash pop'], w);
+    expect(w.local.stash).toHaveLength(0);
+    expect(w.local.worktree.files['a.txt']).toBeUndefined(); // tracked deletion restored
+    expect(indexFlat(w.local.index)['a.txt']).toBeUndefined();
+    expect(fileLines(w, 'b.txt')).toEqual(['b2']);
+    expect(w.local.worktree.files['scratch.txt']).toBe(scratchBefore); // byte-identical, not lost
+    expect(w.local.worktree.files['debug.log']).toBe(logBefore);
+    expect(status(w.local).untracked).toContain('scratch.txt');
+    expect(status(w.local).untracked).not.toContain('debug.log'); // still ignored, not tracked
+    expect(indexFlat(w.local.index)['scratch.txt']).toBeUndefined();
+    expect(indexFlat(w.local.index)['debug.log']).toBeUndefined();
+  });
+
+  it('stash -a round-trips a staged deletion plus an untracked file', () => {
+    let w = run([
+      'git init',
+      'echo "a1" > a.txt', 'echo "b1" > b.txt',
+      'git add .', 'git commit -m "init"',
+      'git rm a.txt',
+      'echo "only-untracked" > scratch.txt',
+    ]);
+    const scratchBefore = w.local.worktree.files['scratch.txt'];
+
+    w = run(['git stash push -a'], w);
+    expect(fileLines(w, 'a.txt')).toEqual(['a1']);
+    expect(w.local.worktree.files['scratch.txt']).toBeUndefined();
+
+    w = run(['git stash pop'], w);
+    expect(w.local.worktree.files['a.txt']).toBeUndefined();
+    expect(indexFlat(w.local.index)['a.txt']).toBeUndefined();
+    expect(w.local.worktree.files['scratch.txt']).toBe(scratchBefore);
+    expect(status(w.local).untracked).toContain('scratch.txt');
+  });
+
+  // IMP-164: `--keep-index` used to resurrect staged deletions (it rebuilt
+  // the index as {...head, ...staged}, and a missing key means deleted).
+  // Real git leaves the staged deletion in the index and the file absent,
+  // and pop keeps it staged-deleted while restoring the unstaged edit.
+  it('stash --keep-index preserves a staged deletion in the index, and pop round-trips it', () => {
+    let w = run([
+      'git init',
+      'echo "a1" > a.txt', 'echo "b1" > b.txt',
+      'git add .', 'git commit -m "init"',
+      'git rm a.txt',
+      'echo "b2" > b.txt',
+    ]);
+
+    w = run(['git stash push --keep-index'], w);
+    expect(status(w.local).staged).toEqual([{ path: 'a.txt', state: 'staged-deleted' }]);
+    expect(indexFlat(w.local.index)['a.txt']).toBeUndefined();
+    expect(w.local.worktree.files['a.txt']).toBeUndefined();
+    expect(fileLines(w, 'b.txt')).toEqual(['b1']); // unstaged edit parked
+
+    w = run(['git stash pop'], w);
+    expect(status(w.local).staged).toContainEqual({ path: 'a.txt', state: 'staged-deleted' });
+    expect(w.local.worktree.files['a.txt']).toBeUndefined();
+    expect(fileLines(w, 'b.txt')).toEqual(['b2']); // unstaged edit restored
+  });
 });

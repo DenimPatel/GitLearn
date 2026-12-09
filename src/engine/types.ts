@@ -83,7 +83,15 @@ export type Operation =
       current: RebaseStep | null;
     };
 
-export interface StashEntry { oid: Oid; message: string }
+export interface StashEntry {
+  oid: Oid;
+  message: string;
+  /** IMP-164: paths carried as untracked by `stash -u`/`-a`. The stash commit
+   *  stores their content in its tree (so pop can merge it back), but real git
+   *  restores them untracked via a separate untracked commit — pop therefore
+   *  drops these paths from the index instead of leaving them staged. */
+  untracked?: string[];
+}
 
 /** Persistent `git bisect` state. Always present (never undefined) because worlds
  *  are deep-compared and serialized; an absent field on one path would make
