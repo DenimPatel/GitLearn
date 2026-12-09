@@ -8,8 +8,10 @@ export const MODERN_LESSONS: Lesson[] = [
     title: 'Why main, not master',
     idea: 'The default branch name is configuration and a symbolic ref — nothing more.',
     intro: `For most of Git's life \`git init\` created a branch called \`master\`.
-Since Git 2.28 you can choose, and the ecosystem has settled on \`main\` —
-Git 3.0 makes it the default.
+Since Git 2.28 you can choose, and the ecosystem has settled on \`main\`.
+Git 3.0 is expected to make it the default — a planned change, described
+here as it stood when this lesson was written, so check newer release
+notes before relying on it.
 
 Nothing about Git depends on the name. A branch is a ref under
 \`refs/heads/\`, and HEAD is a **symbolic ref** pointing at one of them. Renaming
@@ -51,7 +53,7 @@ This repository predates the change: it is on \`master\`. Rename it.`,
       },
     ],
     outro: `Renaming a branch is a one-line ref move. The name \`main\` is a convention,
-not a technical requirement — but it is now the default.`,
+not a technical requirement — but it is expected to become the default in Git 3.0.`,
   },
   {
     id: 'switch-and-restore',
@@ -68,7 +70,7 @@ Git 2.23 split it in two:
 - \`git restore\` changes **files**, either discarding working-tree edits or
   unstaging (\`--staged\`).
 
-Git 3.0 formally positions these as the primary commands. \`checkout\` still
+Git 3.0 is expected to position these as the primary commands. \`checkout\` still
 works, and you will read it in older material forever — so recognise it, and
 reach for the focused pair.`,
     scenario: 'dirty-history',
@@ -172,16 +174,19 @@ store, and this simulator honours it exactly as real Git does.`,
   {
     id: 'git-3-defaults',
     module: 'modern',
-    title: 'What Git 3.0 changes',
-    idea: 'main by default, SHA-256 object names, and the reftable ref backend.',
-    intro: `Git 3.0 (expected around the end of 2026) is not a rewrite — it is a
-change of **defaults**, and defaults are what shape how everyone actually uses a
-tool:
+    title: 'What Git 3.0 is expected to change',
+    idea: 'main by default, SHA-256 object names, and the reftable ref backend — all planned Git 3.0 defaults.',
+    intro: `Git 3.0 (expected around the end of 2026) is planned as a change of
+**defaults** rather than a rewrite, and defaults are what shape how everyone
+actually uses a tool. These plans are described as they stood when this lesson
+was written — release plans may change, so treat the items below as expected,
+not settled:
 
-- \`main\` is the default branch (\`init.defaultBranch\`).
-- New repositories use **SHA-256** object names instead of SHA-1.
-- The **reftable** backend becomes the default way refs are stored.
-- \`switch\` and \`restore\` are formally the primary commands over \`checkout\`.
+- \`main\` is expected to be the default branch (\`init.defaultBranch\`).
+- New repositories are expected to use **SHA-256** object names instead of SHA-1.
+- The **reftable** backend is expected to become the default way refs are stored.
+- \`switch\` and \`restore\` are expected to be formally positioned as the
+primary commands over \`checkout\`.
 
 You already know the key fact that makes the hash change survivable:
 \`git hash-object\` computes an id from content. The id is an implementation of
@@ -207,7 +212,7 @@ change when the algorithm does.`,
       {
         id: 'hash',
         goal: 'Compute the content id of a file.',
-        detail: 'This is the SHA-1 Git uses today. Under Git 3.0 the same bytes would produce a longer SHA-256 id — same idea, new algorithm.',
+        detail: 'This is the SHA-1 Git uses today. Under the planned Git 3.0 defaults the same bytes would produce a longer SHA-256 id — same idea, new algorithm.',
         suggested: ['git hash-object README.md'],
         hints: ['`git hash-object README.md`.'],
         check: c.ranCommand(/^git hash-object README\.md/),
@@ -221,19 +226,22 @@ change when the algorithm does.`,
         check: c.configEquals('init.defaultBranch', 'trunk'),
       },
     ],
-    outro: `Defaults are not details. Git 3.0 is mostly a very considered set of them.`,
+    outro: `Defaults are not details. Git 3.0 is expected to be mostly a very considered set of them.`,
   },
   {
     id: 'hooks',
     module: 'modern',
-    title: 'Hooks, now configured rather than copied',
-    idea: 'A hook is a command Git runs at a named moment — and config can hold it.',
+    title: 'Hooks, configured rather than copied',
+    idea: 'A hook is a command Git runs at a named moment, and config is expected to hold it.',
     intro: `Hooks have always been scripts in \`.git/hooks\`: \`pre-commit\` runs before a
 commit is created, \`pre-push\` before a push, and so on. The catch is that
 \`.git/hooks\` is not committed, so every clone has to copy them in again.
 
-Git 2.54 added **config-based hooks**: a key like \`hook.pre-commit.command\`
-can name the command instead, and \`git hook list\` reports what is installed.
+Git 2.54 is planned to add **config-based hooks**: a key like
+\`hook.pre-commit.command\` would name the command instead, and
+\`git hook list\` is expected to report what is installed. These are planned
+details, described as they stood when this lesson was written — plans may
+change, so check newer release notes before relying on them.
 
 This simulator stores the key faithfully. It does not execute hooks — there is
 no shell execution or process model here — and the lesson says so rather than
@@ -271,7 +279,7 @@ pretending otherwise.`,
         check: c.ranCommand(/^git config --list/),
       },
     ],
-    outro: `Config-based hooks move the definition of a hook into version control.
+    outro: `Config-based hooks would move the definition of a hook into version control.
 Running them is the next step a real machine takes.`,
   },
   {
@@ -323,10 +331,10 @@ intent.`,
       {
         id: 'sign-commit',
         goal: 'Make a commit and sign it with -S.',
-        detail: 'Signing is configured now, so -S succeeds. The simulator performs no cryptography — it refuses without a key and says so in its output.',
+        detail: 'Signing is configured now, so -S succeeds — but the simulator performs no cryptography: it prints that no signature was written, and without a key it refuses instead.',
         suggested: ['echo "signed work" >> README.md', 'git add README.md', 'git commit -S -m "Add a signed line"'],
         hints: ['Edit, stage, then `git commit -S -m "Add a signed line"`.'],
-        check: c.all(c.headFileContains('README.md', 'signed work'), c.ranCommand(/commit -S/)),
+        check: c.all(c.headFileContains('README.md', 'signed work'), c.ranSignedCommit()),
       },
     ],
     outro: `Sign commits on a shared project. Understand that the badge is about identity,

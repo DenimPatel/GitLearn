@@ -125,6 +125,96 @@ describe('IMP-212 content literals', () => {
   });
 });
 
+describe('IMP-215 Git 3.0/hooks hedging and signing flag orderings', () => {
+  const lesson = (id: string) => {
+    const found = LESSONS.find((l) => l.id === id);
+    expect(found, `lesson "${id}"`).toBeDefined();
+    return found!;
+  };
+
+  it('presents unreleased Git 3.0/hooks items as planned, with an as-of caveat', () => {
+    const whyMain = lesson('why-main-not-master');
+    expect(whyMain.intro).not.toContain('Git 3.0 makes it the default');
+    expect(whyMain.intro).toContain('expected to make it the default');
+    expect(whyMain.intro).toContain('when this lesson was written');
+
+    const switchLesson = lesson('switch-and-restore');
+    expect(switchLesson.intro).not.toContain('Git 3.0 formally positions');
+    expect(switchLesson.intro).toContain('expected to position');
+
+    const git3 = lesson('git-3-defaults');
+    expect(git3.intro).toContain('expected around the end of 2026');
+    expect(git3.intro).toContain('may change');
+    expect(git3.intro).not.toContain('New repositories use **SHA-256**');
+    expect(git3.intro).not.toContain('becomes the default way refs are stored');
+    expect(git3.intro).not.toContain('are formally the primary commands');
+    expect(git3.intro).toContain('expected to use **SHA-256**');
+    expect(git3.intro).toContain('expected to become the default');
+    expect(git3.intro).toContain('expected to be formally positioned');
+
+    const hooks = lesson('hooks');
+    expect(hooks.intro).not.toContain('Git 2.54 added');
+    expect(hooks.intro).toContain('planned to add **config-based hooks**');
+    expect(hooks.intro).toContain('expected to report');
+  });
+
+  // Each form below reached the signing path in the engine when probed
+  // (exit 0 with user.signingkey set, refusal without it): -S before or
+  // after -m, the --gpg-sign long form (bare or =key), attached -Skey,
+  // and bundled -aS.
+  const signedForms = [
+    'git commit -S -m "Add a signed line"',
+    'git commit -m "Add a signed line" -S',
+    'git commit --gpg-sign -m "Add a signed line"',
+    'git commit -m "Add a signed line" --gpg-sign',
+    'git commit -m "Add a signed line" --gpg-sign=somekey',
+    'git commit -Ssomekey -m "Add a signed line"',
+    'git commit -m "Add a signed line" -Ssomekey',
+    'git commit -aS -m "Add a signed line"',
+  ];
+
+  const runSigningStep = (commitCmd: string, withKey = true) => {
+    const signing = lesson('signing');
+    const step = signing.steps.find((s) => s.id === 'sign-commit')!;
+    let world = runScenario(signing.scenario);
+    const setup = [
+      'git config gpg.format ssh',
+      ...(withKey ? ['git config user.signingkey ~/.ssh/id_ed25519.pub'] : []),
+      'git config commit.gpgsign true',
+    ];
+    for (const cmd of setup) world = execute(world, cmd).world;
+    const worldAtStepStart = world;
+    const history: CommandResult[] = [];
+    for (const cmd of ['echo "signed work" >> README.md', 'git add README.md', commitCmd]) {
+      const result = execute(world, cmd);
+      history.push(result);
+      world = result.world;
+    }
+    const ctx: CheckContext = {
+      lastCommand: commitCmd,
+      lastResult: history[history.length - 1] ?? null,
+      history,
+      worldAtStepStart,
+    };
+    return step.check(world, ctx);
+  };
+
+  for (const form of signedForms) {
+    it(`signing step passes for ${form}`, () => {
+      expect(runSigningStep(form), form).toBe(true);
+    });
+  }
+
+  it('signing step rejects an unsigned commit and a quoted -S mention', () => {
+    expect(runSigningStep('git commit -m "Add a signed line"')).toBe(false);
+    expect(runSigningStep('git commit -m "mention -S here"')).toBe(false);
+  });
+
+  it('signing step rejects -S when no signing key is configured (engine refuses)', () => {
+    expect(runSigningStep('git commit -m "Add a signed line" -S', false)).toBe(false);
+  });
+});
+
 describe('curriculum shape', () => {
   it('counts are stable and match the README (IMP-039)', async () => {
     const { default: readme } = await import('../../../README.md?raw');

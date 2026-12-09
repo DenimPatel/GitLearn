@@ -119,6 +119,39 @@ export const ranCommand = (re: RegExp): Check => (_w, ctx) =>
 export const ranCommandFailing = (re: RegExp): Check => (_w, ctx) =>
   ctx.history.some((h) => re.test(h.command) && h.exitCode !== 0);
 
+/** True when a step contains a successful `git commit` that carried the
+ *  signing flag — in either order relative to `-m`, as `-S`/`--gpg-sign`
+ *  (bare, `=key`, or attached `-Skey`), or bundled (`-aS`). A quoted
+ *  message never counts: quotes are stripped before scanning, so
+ *  `git commit -m "mention -S"` is not a signed commit, and `-mS` reads
+ *  `S` as the message, not a flag. The simulator writes no signature
+ *  (IMP-167); a successful run prints its no-signature notice, which is
+ *  also accepted — it is only printed when the signing path actually ran. */
+export const ranSignedCommit = (): Check => (_w, ctx) =>
+  ctx.history.some((h) => h.exitCode === 0 &&
+    (signedCommitCommand(h.command) ||
+      (h.stdout ?? []).some((l) => l.includes('No signature was written'))));
+
+function signedCommitCommand(command: string): boolean {
+  const tokens = command.replace(/"[^"]*"|'[^']*'/g, '""').split(/\s+/).filter(Boolean);
+  if (tokens[0] !== 'git' || tokens[1] !== 'commit') return false;
+  for (let i = 2; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (tok === '--') return false;
+    if (tok === '--gpg-sign' || tok.startsWith('--gpg-sign=')) return true;
+    if (tok === '--message' || tok === '--fixup') { i++; continue; }
+    if (tok.startsWith('-') && tok.length > 1 && !tok.startsWith('--')) {
+      const letters = tok.slice(1);
+      for (let j = 0; j < letters.length; j++) {
+        if (letters[j] === 'S') return true;
+        if (letters[j] === 'm') { if (j === letters.length - 1) i++; break; }
+        if (letters[j] !== 'a') break;
+      }
+    }
+  }
+  return false;
+}
+
 export const sawEvent = (type: string): Check => (_w, ctx) =>
   ctx.history.some((h) => h.events.some((e) => e.type === type));
 
