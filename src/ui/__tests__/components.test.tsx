@@ -652,3 +652,110 @@ describe('LessonPanel pitfalls real step context (IMP-209)', () => {
     afterGitRm.unmount();
   });
 });
+
+/** IMP-227: opening All commands autofocuses the filter, Escape closes from
+ *  anywhere while open (incl. toggle-button focus) and returns focus to the
+ *  toggle, a backdrop/outside click closes, and ArrowDown navigation scrolls
+ *  the active option into view. Pick/aria-activedescendant coupling preserved. */
+describe('App CommandPalette keyboard/backdrop (IMP-227)', () => {
+  afterEach(async () => {
+    await new Promise((r) => setTimeout(r, 350));
+    localStorage.clear();
+  });
+
+  function paletteToggle(container: HTMLDivElement): HTMLButtonElement {
+    const btn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => /^(All|Hide) commands$/.test((b.textContent ?? '').trim()));
+    if (!btn) throw new Error('palette toggle not found');
+    return btn;
+  }
+
+  function filterInput(container: HTMLDivElement): HTMLInputElement | null {
+    return container.querySelector<HTMLInputElement>('input[aria-label="Filter commands"]');
+  }
+
+  function openPalette(container: HTMLDivElement): HTMLInputElement {
+    act(() => { paletteToggle(container).click(); });
+    const input = filterInput(container);
+    expect(input).not.toBeNull();
+    return input as HTMLInputElement;
+  }
+
+  function keydown(el: Element, key: string): void {
+    act(() => {
+      el.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    });
+  }
+
+  function mountApp(): ReturnType<typeof mount> {
+    localStorage.clear();
+    seedProgress({ seenIntro: true, currentLessonId: LESSONS[0].id });
+    return mount(<App />);
+  }
+
+  it('autofocuses the filter on open; Escape from toggle focus closes and returns focus to the toggle', () => {
+    const { container, unmount } = mountApp();
+    const input = openPalette(container);
+    expect(document.activeElement).toBe(input);
+
+    const toggle = paletteToggle(container);
+    act(() => { toggle.focus(); });
+    expect(document.activeElement).toBe(toggle);
+    keydown(toggle, 'Escape');
+    expect(filterInput(container)).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+    expect(paletteToggle(container).textContent?.trim()).toBe('All commands');
+    unmount();
+  });
+
+  it('clicking the backdrop closes, and an outside mousedown closes', () => {
+    const { container, unmount } = mountApp();
+    openPalette(container);
+    const backdrop = container.querySelector<HTMLElement>('[data-testid="gl-palette-backdrop"]');
+    expect(backdrop).not.toBeNull();
+    act(() => { backdrop?.click(); });
+    expect(filterInput(container)).toBeNull();
+
+    openPalette(container);
+    act(() => {
+      document.body.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    });
+    expect(filterInput(container)).toBeNull();
+    unmount();
+  });
+
+  it('ArrowDown past the fold scrolls the active option into view and keeps aria-activedescendant', () => {
+    const seen: Element[] = [];
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) { seen.push(this); };
+    try {
+      const { container, unmount } = mountApp();
+      const input = openPalette(container);
+      const total = container.querySelectorAll('[role="option"]').length;
+      expect(total).toBeGreaterThan(10);
+      seen.length = 0;
+      for (let i = 0; i < total; i++) keydown(input, 'ArrowDown');
+      const lastId = `gl-palette-opt-${total - 1}`;
+      expect(input.getAttribute('aria-activedescendant')).toBe(lastId);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen[seen.length - 1].id).toBe(lastId);
+      unmount();
+    } finally {
+      Element.prototype.scrollIntoView = orig;
+    }
+  });
+
+  it('preserves pick: Enter on the active option fills the terminal with its split syntax', () => {
+    const { container, unmount } = mountApp();
+    const input = openPalette(container);
+    const activeId = input.getAttribute('aria-activedescendant');
+    const optBtn = container.querySelector<HTMLButtonElement>(`#${activeId} button`);
+    const expected = (optBtn?.getAttribute('aria-label') ?? '').replace('Fill terminal with ', '');
+    expect(expected).not.toContain('  |  ');
+    keydown(input, 'Enter');
+    expect(filterInput(container)).toBeNull();
+    const term = container.querySelector<HTMLInputElement>('#gl-terminal-input');
+    expect(term?.value).toBe(expected);
+    unmount();
+  });
+});

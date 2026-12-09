@@ -369,17 +369,53 @@ function CommandPalette({ onPick }: { onPick: (cmd: string) => void }) {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const q = query.trim().toLowerCase();
   const commands = [...allCommands('git'), ...allCommands('shell')]
     .filter((c) => !q || c.name.toLowerCase().includes(q) || c.summary.toLowerCase().includes(q));
 
-  const close = () => {
+  const close = useCallback(() => {
     setOpen(false);
     setQuery('');
     setActiveIndex(0);
     buttonRef.current?.focus();
-  };
+  }, []);
+
+  // IMP-227: autofocus the filter on open so ArrowDown/Enter work immediately
+  // and Escape is reachable from the default focus spot. No focus trap (unlike
+  // the modal drawer/ConceptMap): this is a non-modal combobox popup, and the
+  // toggle must stay reachable — Escape from toggle focus is a requirement.
+  useEffect(() => {
+    if (open) inputRef.current?.focus();
+  }, [open]);
+
+  // IMP-227: global Escape + outside-click/backdrop close while open.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const root = rootRef.current;
+      if (root && e.target instanceof Node && !root.contains(e.target)) close();
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [open, close]);
+
+  // IMP-227: keep the active option visible when arrowing past the fold.
+  useEffect(() => {
+    if (!open) return;
+    const el = document.getElementById(`gl-palette-opt-${activeIndex}`);
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
+  }, [open, activeIndex]);
+
   const pickAt = (i: number) => {
     const c = commands[i];
     if (!c) return;
@@ -388,14 +424,17 @@ function CommandPalette({ onPick }: { onPick: (cmd: string) => void }) {
   };
 
   return (
-    <div className="relative">
+    <div className="relative" ref={rootRef}>
       <Button size="sm" variant="subtle" buttonRef={buttonRef} aria-expanded={open} aria-haspopup onClick={() => setOpen((v) => !v)}>
         {open ? 'Hide commands' : 'All commands'}
       </Button>
       {open && (
+        <>
+        <div data-testid="gl-palette-backdrop" aria-hidden="true" onClick={close}
+          className="fixed inset-0 z-30 bg-black/40" />
         <div className="gl-enter absolute right-0 top-9 z-40 w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-border bg-surface p-2 shadow-2xl"
           role="dialog" aria-label="All commands">
-          <input value={query} onChange={(e) => { setQuery(e.target.value); setActiveIndex(0); }}
+          <input ref={inputRef} value={query} onChange={(e) => { setQuery(e.target.value); setActiveIndex(0); }}
             onKeyDown={(e) => {
               if (e.key === 'Escape') close();
               else if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIndex((v) => Math.min(v + 1, commands.length - 1)); }
@@ -433,6 +472,7 @@ function CommandPalette({ onPick }: { onPick: (cmd: string) => void }) {
           </ul>
           <p className="mt-1.5 px-1 text-[11px] text-fg-subtle">Picking fills the terminal — press Enter to run it.</p>
         </div>
+        </>
       )}
     </div>
   );
