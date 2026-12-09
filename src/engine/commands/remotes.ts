@@ -2,7 +2,7 @@ import { register, requireRepo, type CommandSpec } from '../registry';
 import { E } from '../errors';
 import {
   HEAD, branchRef, currentBranchName, currentBranchRef, headOid, headsPrefix,
-  remoteRef, resolveRefToOid, resolveSymbolic, setHeadDetached, shortenRef, updateRef, walkHistory,
+  remoteRef, resolveRefToOid, resolveSymbolic, setHeadDetached, shortenRef, tagRef, updateRef, walkHistory,
 } from '../refs';
 import { short, writeObject } from '../objects';
 import { commitRange } from '../revparse';
@@ -23,6 +23,12 @@ const DEFAULT_URL = 'https://github.com/you/project.git';
 function requireOrigin(world: World): Repository {
   if (!world.origin || !world.local.remotes.origin) throw E.noRemote('origin');
   return world.origin;
+}
+
+/** IMP-171: the remote's HEAD branch cannot be deleted — a clone of it would
+ *  have no branch checked out (real git: `receive.denyDeleteCurrent`). */
+function assertNotRemoteHead(origin: Repository, branch: string, url: string): void {
+  if (resolveSymbolic(origin, HEAD) === branchRef(branch)) throw E.remoteHeadDelete(branch, url);
 }
 
 /** Copies a commit and everything it reaches from one repository into another.
@@ -173,18 +179,33 @@ const clone: CommandSpec = {
     const originHead = resolveSymbolic(origin, HEAD);
     const defaultBranch = branchFlag ?? (originHead.startsWith(headsPrefix) ? shortenRef(originHead) : 'main');
     const tip = resolveRefToOid(origin, branchRef(defaultBranch));
-    if (tip) {
-      local.refs[branchRef(defaultBranch)] = { kind: 'direct', target: tip };
-      local.upstream[branchRef(defaultBranch)] = remoteRef('origin', defaultBranch);
-      local.refs[HEAD] = { kind: 'symbolic', target: branchRef(defaultBranch) };
+    // IMP-171: `clone --branch <missing>` is fatal in real git (exit 128, no
+    // repo created) — it used to fall through here and produce an empty clone.
+    // A tag name is accepted instead and checked out detached, as real git does.
+    let tagTip: Oid | null = null;
+    if (!tip && branchFlag) {
+      const tagOid = resolveRefToOid(origin, tagRef(branchFlag));
+      const tagObj = tagOid ? local.objects[tagOid] : undefined;
+      if (tagOid && tagObj) tagTip = tagObj.type === 'tag' ? tagObj.object : tagOid;
+    }
+    if (branchFlag && !tip && !tagTip) throw E.cloneBranchNotFound(branchFlag);
+    const checkoutTip = tip ?? tagTip;
+    if (checkoutTip) {
+      if (tip) {
+        local.refs[branchRef(defaultBranch)] = { kind: 'direct', target: tip };
+        local.upstream[branchRef(defaultBranch)] = remoteRef('origin', defaultBranch);
+        local.refs[HEAD] = { kind: 'symbolic', target: branchRef(defaultBranch) };
+      } else {
+        local.refs[HEAD] = { kind: 'direct', target: checkoutTip };
+      }
       if (!bare) {
-        const flat = flatTreeOfCommit(local, tip);
+        const flat = flatTreeOfCommit(local, checkoutTip);
         local.index = indexFromFlat(flat);
         for (const [pth, oid] of Object.entries(flat)) {
           local.worktree.files[pth] = (local.objects[oid] as { content: string }).content;
         }
       }
-      out.line(`Receiving objects: 100% (${walkHistory(local, [tip]).length} commits), done.`);
+      out.line(`Receiving objects: 100% (${walkHistory(local, [checkoutTip]).length} commits), done.`);
     }
     world.local = local;
     out.event({ type: 'cloned' });
@@ -223,7 +244,13 @@ const fetch: CommandSpec = {
       if (dstBranch) {
         // `git fetch origin main:mine` — a refspec with an explicit destination
         // is the one fetch form that moves a local branch (fast-forward only).
+        // IMP-171: never into the checked-out branch — real git refuses outright
+        // (exit 128, even with -f / when up to date), because the worktree and
+        // index belong to that branch. A bare repo has no worktree, so it may.
         const dstRef = branchRef(dstBranch);
+        if (!repo.bare && currentBranchName(repo) === dstBranch) {
+          throw E.fetchIntoCurrent(dstRef);
+        }
         const current = resolveRefToOid(repo, dstRef);
         if (current !== remoteTip) {
           if (current && !isAncestor(repo, current, remoteTip) && args.flags.force === undefined) {
@@ -300,6 +327,7 @@ const push: CommandSpec = {
       const name = args.positionals[1] ?? currentBranchName(repo);
       if (!name) throw E.noCommitsYet();
       if (!origin.refs[branchRef(name)]) throw E.branchNotFound(name);
+      assertNotRemoteHead(origin, name, url);
       delete origin.refs[branchRef(name)];
       if (resolveSymbolic(origin, HEAD) === branchRef(name)) delete origin.refs[HEAD];
       delete repo.refs[remoteRef('origin', name)];
@@ -314,6 +342,7 @@ const push: CommandSpec = {
     if (rawBranch.startsWith(':')) {
       const dst = rawBranch.slice(1);
       if (!origin.refs[branchRef(dst)]) throw E.branchNotFound(dst);
+      assertNotRemoteHead(origin, dst, url);
       delete origin.refs[branchRef(dst)];
       delete repo.refs[remoteRef('origin', dst)];
       out.line(`To ${url}`, ` - [deleted]         ${dst}`);

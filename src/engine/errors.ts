@@ -190,6 +190,37 @@ export const E = {
       'stale-info',
     ),
 
+  // IMP-171: `clone --branch <missing>` — real git exits 128 and creates nothing.
+  cloneBranchNotFound: (b: string) =>
+    e('clone-branch-not-found', [`fatal: Remote branch ${b} not found in upstream origin`]),
+
+  // IMP-171: deleting the remote's HEAD branch (`receive.denyDeleteCurrent`).
+  remoteHeadDelete: (branch: string, url: string) =>
+    new GitError(
+      [
+        `remote: error: refusing to delete the current branch: refs/heads/${branch}`,
+        `To ${url}`,
+        ` ! [remote rejected]        ${branch} (deletion of the current branch prohibited)`,
+        `error: failed to push some refs to '${url}'`,
+      ],
+      1,
+      [
+        'hint: This is the remote\'s default (HEAD) branch — a clone would have nothing checked out. Delete a different branch, or change the remote\'s default branch first.',
+      ],
+      'remote-head-delete',
+    ),
+
+  // IMP-171: `fetch origin main:main` while main is checked out — real git exits 128.
+  fetchIntoCurrent: (dstRef: string) =>
+    new GitError(
+      [`fatal: refusing to fetch into branch '${dstRef}' checked out at '/project'`],
+      128,
+      [
+        "hint: Plain `git fetch` only moves the remote-tracking ref. Use `git pull` to integrate the branch you are on, or fetch into a different branch.",
+      ],
+      'fetch-into-current',
+    ),
+
   ffOnlyImpossible: () =>
     new GitError(
       ['fatal: Not possible to fast-forward, aborting.'],

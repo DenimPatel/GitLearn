@@ -171,3 +171,107 @@ describe('history ordering', () => {
     expect(at(theirs)).toBeGreaterThan(at(mine));
   });
 });
+
+describe('IMP-171 remote refusals', () => {
+  // IMP-171: three remote operations real git refuses must refuse here too,
+  // and a refusal must leave the world exactly as it was.
+  it('clone --branch <missing> exits nonzero (128) and creates no repo', () => {
+    const w = published();
+    const tip = headOid(w.local)!;
+    const r = exec(w, 'git clone --branch nope https://github.com/you/project.git');
+    expect(r.exitCode).toBe(128);
+    expect(r.stderr.join('\n')).toContain('fatal: Remote branch nope not found in upstream origin');
+    expect(r.stdout.join('\n')).toContain("Cloning into 'project'...");
+    // No repo state: the pre-existing local repo is untouched, not replaced
+    // by an empty clone.
+    expect(headOid(r.world.local)).toBe(tip);
+    expect(r.world.local.worktree.files['README.md']).toBeDefined();
+    expect(resolveRefToOid(r.world.local, 'refs/heads/main')).toBe(tip);
+  });
+
+  it('clone --branch <existing branch> still checks that branch out', () => {
+    const w = published();
+    const fresh = { local: { ...w.local }, origin: w.origin, hosting: w.hosting, history: w.history };
+    const r = exec(fresh as typeof w, 'git clone --branch main https://github.com/you/project.git');
+    expect(r.exitCode).toBe(0);
+    expect(r.world.local.worktree.files['README.md']).toBeDefined();
+    expect(r.world.local.upstream['refs/heads/main']).toBe('refs/remotes/origin/main');
+  });
+
+  it('clone --branch <tag> checks the tag out detached, like real git', () => {
+    const w = run(['git tag v1', 'git push origin v1'], published());
+    const tip = headOid(w.local)!;
+    const fresh = { local: { ...w.local }, origin: w.origin, hosting: w.hosting, history: w.history };
+    const r = exec(fresh as typeof w, 'git clone --branch v1 https://github.com/you/project.git');
+    expect(r.exitCode).toBe(0);
+    expect(headOid(r.world.local)).toBe(tip);
+    expect(resolveRefToOid(r.world.local, 'refs/heads/v1')).toBeNull();
+    expect(r.world.local.worktree.files['README.md']).toBeDefined();
+  });
+
+  it('push -d refuses to delete the remote HEAD branch and changes nothing', () => {
+    const w = published();
+    const tip = resolveRefToOid(w.origin!, 'refs/heads/main');
+    for (const cmd of ['git push -d origin main', 'git push origin :main']) {
+      const r = exec(w, cmd);
+      expect(r.exitCode).toBe(1);
+      const err = r.stderr.join('\n');
+      expect(err).toContain('refusing to delete the current branch: refs/heads/main');
+      expect(err).toContain('(deletion of the current branch prohibited)');
+      expect(resolveRefToOid(r.world.origin!, 'refs/heads/main')).toBe(tip);
+      expect(r.world.origin!.refs['HEAD']).toEqual({ kind: 'symbolic', target: 'refs/heads/main' });
+      expect(resolveRefToOid(r.world.local, 'refs/remotes/origin/main')).toBe(tip);
+    }
+  });
+
+  it('push -d still deletes a non-HEAD remote branch', () => {
+    let w = run([
+      'git switch -c feature',
+      'echo "feature" > feature.txt', 'git add .', 'git commit -m "add feature"',
+      'git push -u origin feature', 'git switch main',
+    ], published());
+    const r = exec(w, 'git push -d origin feature');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.join('\n')).toContain('[deleted]');
+    expect(r.world.origin!.refs['refs/heads/feature']).toBeUndefined();
+    expect(r.world.local.refs['refs/remotes/origin/feature']).toBeUndefined();
+    w = r.world;
+    expect(resolveRefToOid(w.origin!, 'refs/heads/main')).not.toBeNull();
+  });
+
+  it('fetch into the checked-out branch refuses (even -f) and touches nothing', () => {
+    let w = published();
+    w = run(['teammate push main NOTES.md "notes" "teammate commit"'], w);
+    const mine = headOid(w.local)!;
+    const filesBefore = { ...w.local.worktree.files };
+    const indexBefore = w.local.index;
+    for (const cmd of ['git fetch origin main:main', 'git fetch -f origin main:main']) {
+      const r = exec(w, cmd);
+      expect(r.exitCode).toBe(128);
+      expect(r.stderr.join('\n')).toContain("refusing to fetch into branch 'refs/heads/main' checked out at");
+      expect(headOid(r.world.local)).toBe(mine);
+      expect(r.world.local.worktree.files).toEqual(filesBefore);
+      expect(r.world.local.worktree.files['NOTES.md']).toBeUndefined();
+      expect(r.world.local.index).toEqual(indexBefore);
+    }
+  });
+
+  it('fetch into the checked-out branch refuses even when already up to date', () => {
+    const w = published();
+    const r = exec(w, 'git fetch origin main:main');
+    expect(r.exitCode).toBe(128);
+    expect(r.stderr.join('\n')).toContain('refusing to fetch into branch');
+  });
+
+  it('fetch into a different local branch still works and leaves the worktree alone', () => {
+    let w = published();
+    w = run(['git branch mine', 'teammate push main NOTES.md "notes" "teammate commit"'], w);
+    const mineOnMain = headOid(w.local)!;
+    const r = exec(w, 'git fetch origin main:mine');
+    expect(r.exitCode).toBe(0);
+    expect(resolveRefToOid(r.world.local, 'refs/heads/mine'))
+      .toBe(resolveRefToOid(w.origin!, 'refs/heads/main'));
+    expect(headOid(r.world.local)).toBe(mineOnMain);
+    expect(r.world.local.worktree.files['NOTES.md']).toBeUndefined();
+  });
+});
