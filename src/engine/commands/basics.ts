@@ -1,5 +1,5 @@
 import { register, requireRepo, type CommandSpec } from '../registry';
-import { E } from '../errors';
+import { E, GitError } from '../errors';
 import { flagValue, flagValues, hasFlag } from '../parseArgs';
 import { initRepo } from '../world';
 import {
@@ -63,24 +63,58 @@ function firstHunkPartial(oldStr: string, newStr: string): string {
   return joined === '' ? '' : joined + '\n';
 }
 
-/** Expands a pathspec: '.' and '-A' mean everything, otherwise an exact path. */
-function resolvePathspecs(repo: Repository, specs: string[], all: boolean): string[] {
-  const candidates = new Set([
-    ...Object.keys(repo.worktree.files),
-    ...Object.keys(indexFlat(repo.index)),
-    ...unmergedPaths(repo.index),
-  ]);
-  if (all || specs.some((s) => s === '.' || s === '-A' || s === '*')) {
-    return [...candidates].filter((p) => !ignored(repo, p) || indexFlat(repo.index)[p] !== undefined).sort();
+/** Expands a pathspec. Plain `git add .`/`-A` mean everything (still honouring
+ *  any pathspecs given alongside `-A`), `-u`/`--update` means already-tracked
+ *  files only (in the index, including staged-new and unmerged paths), and
+ *  otherwise an exact path or directory prefix. Under `-u` a pathspec naming
+ *  only untracked files stages nothing and succeeds silently, as in real git;
+ *  one matching nothing at all is an error. */
+function resolvePathspecs(repo: Repository, specs: string[], mode: 'all' | 'update' | 'pathspec'): string[] {
+  const idx = indexFlat(repo.index);
+  const candidateList = [
+    ...new Set([
+      ...Object.keys(repo.worktree.files),
+      ...Object.keys(idx),
+      ...unmergedPaths(repo.index),
+    ]),
+  ];
+  if (mode === 'pathspec') {
+    if (specs.some((s) => s === '.' || s === '-A' || s === '*')) {
+      return candidateList.filter((p) => !ignored(repo, p) || idx[p] !== undefined).sort();
+    }
+    const exact: string[] = [];
+    for (const rawSpec of specs) {
+      const s = rawSpec === '.' || rawSpec === '*' ? rawSpec : normalizePath(rawSpec);
+      const matches = candidateList.filter((p) => p === s || p.startsWith(s.replace(/\/$/, '') + '/'));
+      if (!matches.length) throw E.pathspecNotMatch(s);
+      exact.push(...matches);
+    }
+    return [...new Set(exact)].sort();
   }
-  const out: string[] = [];
+  const tracked = new Set([...Object.keys(idx), ...unmergedPaths(repo.index)]);
+  const pool = mode === 'update'
+    ? [...tracked]
+    : candidateList.filter((p) => !ignored(repo, p) || idx[p] !== undefined);
+  if (!specs.length) return pool.sort();
+  const matchesSpec = (list: string[], s: string) =>
+    list.filter((p) => p === s || p.startsWith(s.replace(/\/$/, '') + '/'));
+  const out = new Set<string>();
   for (const rawSpec of specs) {
-    const s = rawSpec === '.' || rawSpec === '*' ? rawSpec : normalizePath(rawSpec);
-    const matches = [...candidates].filter((p) => p === s || p.startsWith(s.replace(/\/$/, '') + '/'));
-    if (!matches.length) throw E.pathspecNotMatch(s);
-    out.push(...matches);
+    if (rawSpec === '.' || rawSpec === '*') { pool.forEach((p) => out.add(p)); continue; }
+    const s = normalizePath(rawSpec);
+    const inPool = matchesSpec(pool, s);
+    if (inPool.length) { inPool.forEach((p) => out.add(p)); continue; }
+    if (mode === 'all' && candidateList.includes(s) && ignored(repo, s) && idx[s] === undefined) {
+      // `-A` naming an ignored file explicitly: hand it to the caller, whose
+      // ignored-file check refuses it unless `-f` was given (real git does).
+      out.add(s);
+      continue;
+    }
+    // A pathspec matching only untracked (or ignored) files stages nothing.
+    if (matchesSpec(candidateList, s).length) continue;
+    throw E.pathspecNotMatch(s);
   }
-  return [...new Set(out)].sort();
+  return [...out].sort();
 }
 
 const add: CommandSpec = {
@@ -91,11 +125,15 @@ const add: CommandSpec = {
   concepts: ['index', 'staging', 'conflict-resolution'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
-    const all = hasFlag(args, 'all', 'update');
-    if (!args.positionals.length && !all) {
+    const wantAll = hasFlag(args, 'all');
+    const wantUpdate = hasFlag(args, 'update');
+    if (wantAll && wantUpdate) {
+      throw new GitError(["fatal: options '-A' and '-u' cannot be used together"], 128, [], 'add-all-update');
+    }
+    if (!args.positionals.length && !wantAll && !wantUpdate) {
       throw E.pathspecNotMatch('');
     }
-    const paths = resolvePathspecs(repo, args.positionals, all);
+    const paths = resolvePathspecs(repo, args.positionals, wantUpdate ? 'update' : wantAll ? 'all' : 'pathspec');
     if (args.flags.force === undefined) {
       for (const p of paths) {
         if (ignored(repo, p) && indexFlat(repo.index)[p] === undefined) {

@@ -93,3 +93,179 @@ describe('the diff matrix', () => {
     expect(unstaged.stdout.join('\n')).toContain('-staged');
   });
 });
+
+describe('git add -u / --update (tracked files only)', () => {
+  const base = () => run([
+    'git init',
+    'echo "v1" > tracked.txt',
+    'echo "v1" > gone.txt',
+    'echo "v1" > dir/tracked.txt',
+    'git add .',
+    'git commit -m "base"',
+  ]);
+
+  it('stages tracked modifications and deletions, never untracked files', () => {
+    let w = base();
+    w = run(['echo "v2" > tracked.txt', 'rm gone.txt', 'echo "new" > untracked.txt'], w);
+    const r = exec(w, 'git add -u');
+    expect(r.exitCode).toBe(0);
+    expect(status(r.world.local).staged).toEqual([
+      { path: 'gone.txt', state: 'staged-deleted' },
+      { path: 'tracked.txt', state: 'staged-modified' },
+    ]);
+    expect(status(r.world.local).unstaged).toEqual([]);
+    expect(status(r.world.local).untracked).toEqual(['untracked.txt']);
+    expect(indexFlat(r.world.local.index)['untracked.txt']).toBeUndefined();
+  });
+
+  it('--update behaves like -u; -A still stages both tracked and untracked', () => {
+    let w = base();
+    w = run(['echo "v2" > tracked.txt', 'echo "new" > untracked.txt'], w);
+    const upd = exec(w, 'git add --update');
+    expect(upd.exitCode).toBe(0);
+    expect(status(upd.world.local).staged).toEqual([{ path: 'tracked.txt', state: 'staged-modified' }]);
+    expect(status(upd.world.local).untracked).toEqual(['untracked.txt']);
+
+    const all = exec(w, 'git add -A');
+    expect(all.exitCode).toBe(0);
+    expect(status(all.world.local).staged).toEqual([
+      { path: 'tracked.txt', state: 'staged-modified' },
+      { path: 'untracked.txt', state: 'staged-new' },
+    ]);
+    expect(status(all.world.local).untracked).toEqual([]);
+  });
+
+  it('-u <dir> restricts staging to tracked files under that directory', () => {
+    let w = base();
+    w = run([
+      'echo "v2" > tracked.txt',
+      'echo "v2" > dir/tracked.txt',
+      'echo "new" > untracked.txt',
+      'echo "new" > dir/untracked.txt',
+    ], w);
+    const r = exec(w, 'git add -u dir');
+    expect(r.exitCode).toBe(0);
+    expect(status(r.world.local).staged).toEqual([{ path: 'dir/tracked.txt', state: 'staged-modified' }]);
+    expect(status(r.world.local).unstaged).toEqual([{ path: 'tracked.txt', state: 'modified' }]);
+    expect(status(r.world.local).untracked).toEqual(['dir/untracked.txt', 'untracked.txt']);
+  });
+
+  it('-u naming only an untracked file is a silent no-op, even with -f', () => {
+    let w = base();
+    w = run(['echo "v2" > tracked.txt', 'echo "new" > untracked.txt'], w);
+    for (const cmd of ['git add -u untracked.txt', 'git add -uf untracked.txt']) {
+      const r = exec(w, cmd);
+      expect(r.exitCode).toBe(0);
+      expect(status(r.world.local).staged).toEqual([]);
+      expect(status(r.world.local).untracked).toEqual(['untracked.txt']);
+    }
+  });
+
+  it('-u with a nonexistent pathspec fails atomically', () => {
+    let w = base();
+    w = run(['echo "v2" > tracked.txt'], w);
+    const r = exec(w, 'git add -u tracked.txt nope.txt');
+    expect(r.exitCode).not.toBe(0);
+    expect(r.stderr.join('\n')).toContain("pathspec 'nope.txt' did not match");
+    expect(status(r.world.local).staged).toEqual([]);
+    expect(status(r.world.local).unstaged).toEqual([{ path: 'tracked.txt', state: 'modified' }]);
+  });
+
+  it('-u updates a staged-new file and honours ./ pathspecs', () => {
+    let w = base();
+    w = run([
+      'echo "v2" > tracked.txt',
+      'echo "one" > staged-new.txt',
+      'git add staged-new.txt',
+      'echo "two" >> staged-new.txt',
+      'echo "new" > untracked.txt',
+    ], w);
+    const r = exec(w, 'git add -u ./tracked.txt');
+    expect(r.exitCode).toBe(0);
+    expect(status(r.world.local).staged).toEqual([
+      { path: 'staged-new.txt', state: 'staged-new' },
+      { path: 'tracked.txt', state: 'staged-modified' },
+    ]);
+
+    const upd = exec(w, 'git add -u');
+    expect(upd.exitCode).toBe(0);
+    expect(status(upd.world.local).staged).toEqual([
+      { path: 'staged-new.txt', state: 'staged-new' },
+      { path: 'tracked.txt', state: 'staged-modified' },
+    ]);
+    expect(status(upd.world.local).unstaged).toEqual([]);
+    expect(status(upd.world.local).untracked).toEqual(['untracked.txt']);
+    expect(indexFlat(upd.world.local.index)['staged-new.txt']).toBeDefined();
+  });
+
+  it('-u skips untracked ignored files but stages tracked files matching .gitignore', () => {
+    const w = run([
+      'git init',
+      'echo "v1" > tracked.log',
+      'echo "v1" > tracked.txt',
+      'git add .',
+      'git commit -m "base"',
+      'echo "*.log" > .gitignore',
+      'git add .gitignore',
+      'git commit -m "ignore logs"',
+      'echo "v2" > tracked.log',
+      'echo "v2" > tracked.txt',
+      'echo "noise" > scratch.log',
+      'echo "new" > untracked.txt',
+    ]);
+    const r = exec(w, 'git add -u');
+    expect(r.exitCode).toBe(0);
+    expect(status(r.world.local).staged).toEqual([
+      { path: 'tracked.log', state: 'staged-modified' },
+      { path: 'tracked.txt', state: 'staged-modified' },
+    ]);
+    expect(status(r.world.local).untracked).toEqual(['untracked.txt']);
+    expect(indexFlat(r.world.local.index)['scratch.log']).toBeUndefined();
+
+    // Explicitly naming an ignored untracked file under -u is likewise a no-op.
+    const named = exec(w, 'git add -u scratch.log');
+    expect(named.exitCode).toBe(0);
+    expect(indexFlat(named.world.local.index)['scratch.log']).toBeUndefined();
+  });
+
+  it('-A <dir> stages only that directory and skips ignored files inside it', () => {
+    let w = base();
+    w = run([
+      'echo "*.log" > .gitignore',
+      'echo "v2" > tracked.txt',
+      'echo "v2" > dir/tracked.txt',
+      'echo "new" > untracked.txt',
+      'echo "new" > dir/untracked.txt',
+      'echo "noise" > dir/scratch.log',
+    ], w);
+    const r = exec(w, 'git add -A dir');
+    expect(r.exitCode).toBe(0);
+    expect(status(r.world.local).staged).toEqual([
+      { path: 'dir/tracked.txt', state: 'staged-modified' },
+      { path: 'dir/untracked.txt', state: 'staged-new' },
+    ]);
+    expect(status(r.world.local).unstaged).toEqual([{ path: 'tracked.txt', state: 'modified' }]);
+    expect(status(r.world.local).untracked).toEqual(['.gitignore', 'untracked.txt']);
+    expect(indexFlat(r.world.local.index)['dir/scratch.log']).toBeUndefined();
+
+    // Explicitly naming the ignored file under -A refuses it (or stages with -f).
+    const named = exec(w, 'git add -A dir/scratch.log');
+    expect(named.exitCode).not.toBe(0);
+    expect(named.stderr.join('\n')).toContain('ignored');
+    const forced = exec(w, 'git add -A -f dir/scratch.log');
+    expect(forced.exitCode).toBe(0);
+    expect(indexFlat(forced.world.local.index)['dir/scratch.log']).toBeDefined();
+    expect(indexFlat(forced.world.local.index)['untracked.txt']).toBeUndefined();
+  });
+
+  it('-A and -u together are refused, like real git', () => {
+    let w = base();
+    w = run(['echo "v2" > tracked.txt', 'echo "new" > untracked.txt'], w);
+    for (const cmd of ['git add -A -u', 'git add --all --update', 'git add -Au']) {
+      const r = exec(w, cmd);
+      expect(r.exitCode).not.toBe(0);
+      expect(r.stderr.join('\n')).toContain("options '-A' and '-u' cannot be used together");
+      expect(status(r.world.local).staged).toEqual([]);
+    }
+  });
+});
