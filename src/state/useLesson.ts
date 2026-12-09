@@ -13,6 +13,10 @@ export interface LessonState {
   completedSteps: string[];
   lessonComplete: boolean;
   hintLevel: number;
+  /** IMP-209: the live step context pitfalls evaluate against — same shape
+   *  checks receive in `observe` (step-sliced history, actual last
+   *  command/result, true world at step start). */
+  checkContext: CheckContext;
 }
 
 /**
@@ -39,6 +43,13 @@ export function useLesson(
   const stepHistoryRef = useRef<CommandResult[]>([]);
   const stepIndexRef = useRef(0);
   const stepStartWorld = useRef<World>(world);
+  // IMP-209: reactive mirror of the step context for pitfall rendering.
+  // Refs above drive `observe`; this state lets the panel re-render with the
+  // real (step-sliced) history/lastCommand/worldAtStepStart after every
+  // command, reset, and lesson entry — never a fabricated empty context.
+  const [checkContext, setCheckContext] = useState<CheckContext>(() => ({
+    lastCommand: '', lastResult: null, history: [], worldAtStepStart: world,
+  }));
 
   const lesson = LESSONS_BY_ID[lessonId] ?? LESSONS[0];
 
@@ -50,6 +61,7 @@ export function useLesson(
     stepStartWorld.current = fresh;
     stepHistoryRef.current = [];
     stepIndexRef.current = 0;
+    setCheckContext({ lastCommand: '', lastResult: null, history: [], worldAtStepStart: fresh });
     resetWorld(fresh);
     setLessonId(id);
     setStepIndex(0);
@@ -108,6 +120,16 @@ export function useLesson(
       stepStartWorld.current = result.world;
       stepHistoryRef.current = [];
     }
+    // IMP-209: publish the post-loop step context for pitfalls. When the
+    // loop advanced, history is the new step's empty slice and
+    // worldAtStepStart is the triggering world — exactly the ctx the next
+    // step's check saw; lastCommand/lastResult stay the actual last run.
+    setCheckContext({
+      lastCommand: result.command,
+      lastResult: result,
+      history: stepHistoryRef.current,
+      worldAtStepStart: stepStartWorld.current,
+    });
     if (!done.length) return;
 
     stepIndexRef.current = index;
@@ -139,6 +161,9 @@ export function useLesson(
     if (stepIndexRef.current >= lesson.steps.length) return;
     resetWorld(stepStartWorld.current);
     stepHistoryRef.current = [];
+    setCheckContext({
+      lastCommand: '', lastResult: null, history: [], worldAtStepStart: stepStartWorld.current,
+    });
   }, [resetWorld, lesson]);
 
   const resetLesson = useCallback(() => {
@@ -170,7 +195,8 @@ export function useLesson(
     completedSteps,
     lessonComplete: stepIndex >= lesson.steps.length,
     hintLevel,
-  }), [lesson, stepIndex, completedSteps, hintLevel]);
+    checkContext,
+  }), [lesson, stepIndex, completedSteps, hintLevel, checkContext]);
 
   return {
     ...state,

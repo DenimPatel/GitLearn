@@ -398,7 +398,9 @@ remove, and removes nothing.`,
         check: c.fileAbsent('debug.log'),
         pitfalls: [
           {
-            when: c.fileExists('debug.log'),
+            // IMP-209: action-presupposing — only after a plain forced clean
+            // ran in THIS step (step-sliced history) and debug.log survived.
+            when: c.all(c.fileExists('debug.log'), c.ranCommand(/git clean (?:--force|-\w*f\w*)(?:\s|$)/)),
             message: 'debug.log is still here: plain `git clean -f` deliberately leaves ignored files alone. `-x` extends clean to them — preview with `git clean -n -x` first.',
           },
         ],

@@ -12,6 +12,8 @@ import App from '../../App';
 import { LESSONS } from '../../curriculum/lessons';
 import { runScenario } from '../../curriculum/runScenario';
 import { execute } from '../../engine/execute';
+import type { CommandResult, World } from '../../engine/types';
+import type { CheckContext } from '../../curriculum/types';
 
 // jsdom has no layout scrolling, but Terminal/CurriculumRail call these in effects.
 if (typeof Element !== 'undefined') {
@@ -240,6 +242,8 @@ function mountLessonPanel(over: {
   completedSteps?: string[];
   onResetStep?: () => void;
   onResetLesson?: () => void;
+  world?: World;
+  checkContext?: CheckContext;
 }) {
   const lesson = LESSONS[over.lessonIndex];
   const previous = LESSONS[over.lessonIndex - 1] ?? null;
@@ -263,6 +267,8 @@ function mountLessonPanel(over: {
       onNext={() => {}}
       hasNext={over.lessonIndex < LESSONS.length - 1}
       onPrediction={() => {}}
+      world={over.world}
+      checkContext={over.checkContext}
     />,
   );
 }
@@ -520,5 +526,129 @@ describe('LessonPanel Reset step after completion (IMP-289)', () => {
     expect(resetLesson?.textContent?.trim()).toBe('Reset lesson');
     expect(container.textContent).toContain('Lesson complete');
     unmount();
+  });
+});
+
+/** IMP-209: pitfalls are evaluated with the REAL step context (step-sliced
+ *  history, actual last command/result, true worldAtStepStart) — the same
+ *  ctx shape checks receive — not a fabricated empty one. Action-presupposing
+ *  pitfalls (03 clean, 02 cycle/gitignore, 05 remove) must not fire at step
+ *  entry / before the warned-about action; pre-action guards (07 merge)
+ *  still fire before the learner acts. */
+function pitfallLesson(lessonId: string, stepId: string) {
+  const lessonIndex = LESSONS.findIndex((l) => l.id === lessonId);
+  const stepIndex = LESSONS[lessonIndex].steps.findIndex((s) => s.id === stepId);
+  if (lessonIndex < 0 || stepIndex < 0) throw new Error(`no step ${lessonId}/${stepId}`);
+  const step = LESSONS[lessonIndex].steps[stepIndex];
+  if (!step.pitfalls?.length) throw new Error(`no pitfalls on ${lessonId}/${stepId}`);
+  return { lessonIndex, stepIndex, message: step.pitfalls[0].message };
+}
+
+/** World at a step's start: scenario plus every earlier step's suggested. */
+function worldAtStepStart(lessonId: string, stepIndex: number): World {
+  const lesson = LESSONS.find((l) => l.id === lessonId);
+  if (!lesson) throw new Error(`no lesson ${lessonId}`);
+  let w = runScenario(lesson.scenario);
+  for (let i = 0; i < stepIndex; i++) {
+    for (const cmd of lesson.steps[i].suggested) w = execute(w, cmd).world;
+  }
+  return w;
+}
+
+function stepCtx(atStart: World, results: CommandResult[]): CheckContext {
+  const last = results[results.length - 1];
+  return {
+    lastCommand: last?.command ?? '',
+    lastResult: last ?? null,
+    history: results,
+    worldAtStepStart: atStart,
+  };
+}
+
+describe('LessonPanel pitfalls real step context (IMP-209)', () => {
+  it('03-undo clean: silent at step entry, fires after plain `git clean -f`, silent after `-fx`', () => {
+    const { lessonIndex, stepIndex, message } = pitfallLesson('cleaning-untracked', 'ignored');
+    const start = worldAtStepStart('cleaning-untracked', stepIndex);
+    const entry = mountLessonPanel({ lessonIndex, stepIndex, world: start, checkContext: stepCtx(start, []) });
+    expect(entry.container.textContent).not.toContain(message);
+    entry.unmount();
+
+    const wrong = execute(start, 'git clean -f');
+    const afterWrong = mountLessonPanel({
+      lessonIndex, stepIndex, world: wrong.world, checkContext: stepCtx(start, [wrong]),
+    });
+    expect(afterWrong.container.textContent).toContain(message);
+    afterWrong.unmount();
+
+    const right = execute(start, 'git clean -fx');
+    const afterRight = mountLessonPanel({
+      lessonIndex, stepIndex, world: right.world, checkContext: stepCtx(start, [right]),
+    });
+    expect(afterRight.container.textContent).not.toContain(message);
+    afterRight.unmount();
+  });
+
+  it('07-github merge: pre-action guard still fires at step entry, before any merge', () => {
+    const { lessonIndex, stepIndex, message } = pitfallLesson('merging-a-pr', 'merge');
+    const start = worldAtStepStart('merging-a-pr', stepIndex);
+    const { container, unmount } = mountLessonPanel({
+      lessonIndex, stepIndex, world: start, checkContext: stepCtx(start, []),
+    });
+    expect(container.textContent).toContain(message);
+    unmount();
+  });
+
+  it('02-snapshots gitignore: silent at entry, fires only after a .gitignore attempt that misses', () => {
+    const { lessonIndex, stepIndex, message } = pitfallLesson('gitignore', 'ignore');
+    const start = worldAtStepStart('gitignore', stepIndex);
+    const entry = mountLessonPanel({ lessonIndex, stepIndex, world: start, checkContext: stepCtx(start, []) });
+    expect(entry.container.textContent).not.toContain(message);
+    entry.unmount();
+
+    const wrong = execute(start, 'echo "secret" > .gitignore');
+    const afterWrong = mountLessonPanel({
+      lessonIndex, stepIndex, world: wrong.world, checkContext: stepCtx(start, [wrong]),
+    });
+    expect(afterWrong.container.textContent).toContain(message);
+    afterWrong.unmount();
+  });
+
+  it('02-snapshots cycle: silent after the edit alone, fires after a commit attempt leaves it out', () => {
+    const { lessonIndex, stepIndex, message } = pitfallLesson('the-cycle', 'second');
+    const start = worldAtStepStart('the-cycle', stepIndex);
+    const edited = execute(start, 'echo "console.log(2)" > app.js');
+    const afterEdit = mountLessonPanel({
+      lessonIndex, stepIndex, world: edited.world, checkContext: stepCtx(start, [edited]),
+    });
+    expect(afterEdit.container.textContent).not.toContain(message);
+    afterEdit.unmount();
+
+    const failedCommit = execute(edited.world, 'git commit -m "Update app.js"');
+    expect(failedCommit.exitCode).not.toBe(0);
+    const afterAttempt = mountLessonPanel({
+      lessonIndex, stepIndex, world: failedCommit.world,
+      checkContext: stepCtx(start, [edited, failedCommit]),
+    });
+    expect(afterAttempt.container.textContent).toContain(message);
+    afterAttempt.unmount();
+  });
+
+  it('05-toolkit remove: fires for plain `rm` (unstaged deletion), silent for `git rm`', () => {
+    const { lessonIndex, stepIndex, message } = pitfallLesson('rename-and-remove', 'remove');
+    const start = worldAtStepStart('rename-and-remove', stepIndex);
+
+    const plainRm = execute(start, 'rm junk.txt');
+    const afterRm = mountLessonPanel({
+      lessonIndex, stepIndex, world: plainRm.world, checkContext: stepCtx(start, [plainRm]),
+    });
+    expect(afterRm.container.textContent).toContain(message);
+    afterRm.unmount();
+
+    const gitRm = execute(start, 'git rm junk.txt');
+    const afterGitRm = mountLessonPanel({
+      lessonIndex, stepIndex, world: gitRm.world, checkContext: stepCtx(start, [gitRm]),
+    });
+    expect(afterGitRm.container.textContent).not.toContain(message);
+    afterGitRm.unmount();
   });
 });

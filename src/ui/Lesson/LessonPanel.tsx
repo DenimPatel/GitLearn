@@ -4,7 +4,7 @@ import { Markdown } from './Markdown';
 import { HintBlock, Prediction } from './Prediction';
 import { toneFor, TONE_CLASS } from '../../design/tokens';
 import { MODULE_TITLES } from '../../curriculum/concepts';
-import type { Lesson } from '../../curriculum/types';
+import type { CheckContext, Lesson } from '../../curriculum/types';
 import type { World } from '../../engine/types';
 
 interface Props {
@@ -27,6 +27,9 @@ interface Props {
   onPrediction: (choice: number, correct: boolean) => void;
   predictedChoice?: number;
   world?: World;
+  /** IMP-209: real step context from useLesson (step-sliced history, actual
+   *  last command/result, true worldAtStepStart) — same ctx checks receive. */
+  checkContext?: CheckContext;
 }
 
 function LessonPanelImpl(props: Props) {
@@ -34,15 +37,22 @@ function LessonPanelImpl(props: Props) {
     lesson, stepIndex, completedSteps, lessonComplete, hintLevel,
     lessonNumber, lessonTotal, onShowHint, onFillCommand, onResetStep,
     onResetLesson, onNext, hasNext, onPrevious, hasPrevious, previousTitle,
-    onPrediction, predictedChoice, world,
+    onPrediction, predictedChoice, world, checkContext,
   } = props;
 
   const current = lesson.steps[stepIndex];
-  // IMP-045: pitfalls were declared in lesson data but never rendered.
-  const activePitfalls = world && current?.pitfalls
+  // IMP-045 rendered pitfalls; IMP-209 evaluates them with the real step
+  // context from useLesson, not a fabricated empty one (which made
+  // action-dependent pitfalls un-fireable and let precondition pitfalls
+  // fire on arrival). Standalone mounts without the hook fall back to an
+  // empty-history ctx over `world`, so state-only pitfalls still render.
+  const pitfallCtx: CheckContext | null = world
+    ? (checkContext ?? { lastCommand: '', lastResult: null, history: [], worldAtStepStart: world })
+    : null;
+  const activePitfalls = world && pitfallCtx && current?.pitfalls
     ? current.pitfalls.filter((pf) => {
         try {
-          return pf.when(world, { lastCommand: '', lastResult: null, history: [], worldAtStepStart: world });
+          return pf.when(world, pitfallCtx);
         } catch { return false; }
       })
     : [];

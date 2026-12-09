@@ -406,7 +406,13 @@ Do it twice, on purpose, watching the panel on the right each time.`,
         check: c.commitCount(3),
         pitfalls: [
           {
-            when: c.all(c.fileContains('app.js', 'console.log(2)'), c.not(c.headFileContains('app.js', 'console.log(2)'))),
+            // IMP-209: only after a commit attempt in this step left the edit
+            // out of HEAD — not on the edit alone, before any commit.
+            when: c.all(
+              c.fileContains('app.js', 'console.log(2)'),
+              c.not(c.headFileContains('app.js', 'console.log(2)')),
+              c.any(c.ranCommand(/git commit/), c.ranCommandFailing(/git commit/)),
+            ),
             message: '`git commit -a` only stages files Git already tracks — an untracked file is silently left out. `git add` it first, then commit.',
           },
         ],
@@ -473,7 +479,9 @@ already tracked, ignoring it does nothing.`,
         ),
         pitfalls: [
           {
-            when: c.hasUntracked('secrets.env'),
+            // IMP-209: only after a .gitignore attempt in this step still
+            // leaves secrets.env untracked — not on arrival at the step.
+            when: c.all(c.hasUntracked('secrets.env'), c.ranCommand(/\.gitignore/)),
             message: 'secrets.env is still showing as untracked. The pattern must match the path exactly — and remember .gitignore never untracks a file that is already tracked; that takes `git rm --cached`.',
           },
         ],

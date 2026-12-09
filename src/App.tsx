@@ -165,6 +165,7 @@ export default function App() {
       onPrediction={lesson.recordPrediction}
       predictedChoice={lesson.progress.predictionsChosen?.[lesson.lesson.id]}
       world={engine.world}
+      checkContext={lesson.checkContext}
     />
   );
 

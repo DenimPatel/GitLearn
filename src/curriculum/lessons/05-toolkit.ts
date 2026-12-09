@@ -249,7 +249,10 @@ Two commands do the whole job in one move:
         check: c.all(c.fileAbsent('junk.txt'), c.fileNotInHead('junk.txt')),
         pitfalls: [
           {
-            when: c.fileAbsent('junk.txt'),
+            // IMP-209: the premise is an UNSTAGED deletion (plain `rm`):
+            // file gone from disk but still in the index. `git rm` stages
+            // the deletion, so it must not warn.
+            when: c.all(c.fileAbsent('junk.txt'), c.staged('junk.txt')),
             message: 'That is the file gone — but if the deletion is not staged yet, `git status` will show it as "deleted: junk.txt" waiting for `git add`. `git rm` would have staged it in one step.',
           },
         ],

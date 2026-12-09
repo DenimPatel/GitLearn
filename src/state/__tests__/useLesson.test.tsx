@@ -105,6 +105,41 @@ describe('useLesson step-scoped history (IMP-206)', () => {
     expect(stepIndex()).toBe(2);
   });
 
+  it('IMP-209: exposed step context is step-sliced with the true step-start world', () => {
+    // Drive to the last step ('ignored') of cleaning-untracked: the
+    // previous step ('force') passes on `git clean -f`.
+    act(() => { api!.lesson.enterLesson('cleaning-untracked'); });
+    const cleanSteps = api!.lesson.lesson.steps;
+    for (const step of cleanSteps.slice(0, 4)) {
+      for (const cmd of step.suggested) runCommand(cmd);
+    }
+    expect(api!.lesson.stepIndex).toBe(4);
+    const atEntry = api!.lesson.checkContext;
+    // The `git clean -f` that passed 'force' belongs to the previous step:
+    // step-sliced history for 'ignored' starts empty (IMP-206), while
+    // lastCommand/lastResult still name the actual triggering command.
+    expect(atEntry.history).toEqual([]);
+    expect(atEntry.lastCommand).toBe('git clean -f');
+    expect(atEntry.lastResult?.command).toBe('git clean -f');
+    expect(atEntry.worldAtStepStart).toBe(api!.engine.world);
+
+    // A wrong in-step command joins this step's history; the step-start
+    // world stays put.
+    runCommand('git clean -f');
+    expect(api!.lesson.stepIndex).toBe(4);
+    const afterWrong = api!.lesson.checkContext;
+    expect(afterWrong.history.map((h) => h.command)).toEqual(['git clean -f']);
+    expect(afterWrong.lastCommand).toBe('git clean -f');
+    expect(afterWrong.worldAtStepStart).toBe(atEntry.worldAtStepStart);
+
+    act(() => { api!.lesson.resetStep(); });
+    const afterReset = api!.lesson.checkContext;
+    expect(afterReset.history).toEqual([]);
+    expect(afterReset.lastCommand).toBe('');
+    expect(afterReset.lastResult).toBeNull();
+    expect(afterReset.worldAtStepStart).toBe(api!.engine.world);
+  });
+
   it('IMP-289: resetStep after completion is a no-op (world and transcript preserved)', () => {
     const steps = api!.lesson.lesson.steps;
     for (const step of steps) {
