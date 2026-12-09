@@ -7,7 +7,7 @@ import {
   shortenRef, tagRef, listTags,
 } from '../refs';
 import { firstLine, readCommit, short, writeObject } from '../objects';
-import { isValidBranchName, isValidRefName, revParse, tryRevParse } from '../revparse';
+import { isValidBranchName, isValidRefName, isValidTagName, revParse, tryRevParse } from '../revparse';
 import { isAncestor } from '../merge/mergeBase';
 import { checkoutTree } from '../worktree';
 import { signature } from '../clock';
@@ -284,7 +284,7 @@ const tag: CommandSpec = {
       if (failed) out.exit(1);
       return;
     }
-    if (!isValidBranchName(name)) throw E.invalidTagName(name);
+    if (!isValidTagName(name)) throw E.invalidTagName(name);
     if (repo.refs[tagRef(name)]) throw E.alreadyExistsTag(name);
 
     const at = target ? revParse(repo, target) : requireHead(repo);

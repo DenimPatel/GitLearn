@@ -174,10 +174,42 @@ const hasValidRefComponents = (n: string): boolean =>
   && !n.includes('//') && !n.includes('..')
   && n.split('/').every((c) => c !== '' && !c.startsWith('.') && !c.endsWith('.lock'));
 
-export const isValidBranchName = (n: string): boolean =>
-  /^[A-Za-z0-9._\-\/]+$/.test(n) && !n.startsWith('-') && hasValidRefComponents(n);
+// IMP-291: `@` and `+` join the charset (real git 2.43, probed in /tmp:
+// `git branch foo@bar|foo+bar|@a|a@|+foo|foo+|a/@b|@/b` all exit 0), while
+// `~ ^ : ? * [ \` space and control chars stay excluded by omission.
+const SHORT_REF_CHARSET = /^[A-Za-z0-9._\-\/+@]+$/;
 
-/** A full ref name (`refs/heads/x`, `refs/tags/v1.0`) — same component rules. */
+/**
+ * Generic short ref name (tag, refspec destination, …): the charset above,
+ * component rules, no leading `-`, no lone `@`, and no `@{` sequence anywhere
+ * (`foo@{bar}`, `a@{b}`, `@{`, `a/@{b}` are refused by real git with exit 128).
+ * A lone `@` is refused per IMP-291's spec — real git 2.43 in fact creates
+ * `refs/heads/@`, but this simulator follows the spec's short-name rule.
+ */
+export const isValidShortRefName = (n: string): boolean =>
+  SHORT_REF_CHARSET.test(n) && !n.startsWith('-') && n !== '@' && !n.includes('@{')
+  && hasValidRefComponents(n);
+
+/**
+ * Porcelain branch creation names additionally refuse the exact name `HEAD`
+ * (real git: `git branch HEAD`, `git switch -c HEAD`, `git checkout -b HEAD`
+ * and rename-to-HEAD all exit 128 "is not a valid branch name"). Only the
+ * exact, case-sensitive name is reserved — `head`, `Head`, `HEAD/foo` and
+ * `a/HEAD` are accepted by real git and here.
+ */
+export const isValidBranchName = (n: string): boolean => n !== HEAD && isValidShortRefName(n);
+
+/** Tag names share the short-ref charset but may be `HEAD` (real git parity). */
+export const isValidTagName = isValidShortRefName;
+
+/**
+ * A full ref name (`refs/heads/x`, `refs/tags/v1.0`) — same component and
+ * charset rules, plus no `@{`. This is the plumbing format real git checks
+ * with `git check-ref-format refs/heads/<name>`: it accepts the component
+ * `HEAD` (and `@`) there, so `refs/heads/HEAD` stays valid for update-ref /
+ * symbolic-ref even though porcelain branch creation refuses the name `HEAD`.
+ */
 export const isValidRefName = (full: string): boolean =>
   full === HEAD
-  || (full.startsWith('refs/') && /^[A-Za-z0-9._\-\/]+$/.test(full) && hasValidRefComponents(full));
+  || (full.startsWith('refs/') && SHORT_REF_CHARSET.test(full) && !full.includes('@{')
+    && hasValidRefComponents(full));

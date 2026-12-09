@@ -5,6 +5,7 @@ import { mergeBase, isAncestor, mergeBases } from '../merge/mergeBase';
 import { unmergedPaths } from '../gitIndex';
 import { emptyRepo } from '../world';
 import { writeObject } from '../objects';
+import { isValidBranchName, isValidRefName, tryRevParse } from '../revparse';
 import type { Oid } from '../types';
 
 describe('branches and the working directory', () => {
@@ -171,6 +172,159 @@ describe('invalid branch and tag names (IMP-202)', () => {
     expect(gh.exitCode).toBe(128);
     expect(gh.stderr.join('\n')).toContain("'a//b' is not a valid branch name");
     expect(gh.world.local.refs[branchRef('a//b')]).toBeUndefined();
+  });
+});
+
+// IMP-291: align the ref-name charset with real git (probed against git 2.43
+// in a /tmp scratch repo: `git branch a@b`, `a+b`, `@a`, `a@`, `+foo`, `foo+`
+// all exit 0; `a@{b}`/`@{` exit 128 "is not a valid branch name"; `HEAD`
+// exits 128 as a branch but succeeds as a tag). Per spec a lone `@` is also
+// refused as a short branch/tag name, even though `refs/heads/@` plumbing
+// formats pass in real git.
+describe('ref-name charset parity: @, +, HEAD (IMP-291)', () => {
+  it('accepts @ and + in branch names (interior/leading/trailing) and they resolve and switch normally', () => {
+    for (const name of ['foo@bar', 'a@b', 'foo+bar', 'a+b', '@foo', 'foo@', '@a', 'a@', '+foo', 'foo+', 'a/+b', 'a/@b', '@@', '+']) {
+      const w = oneCommit();
+      const tip = headOid(w.local)!;
+      const created = exec(w, `git branch ${name}`);
+      expect(created.exitCode, name).toBe(0);
+      expect(created.world.local.refs[branchRef(name)]?.kind, name).toBe('direct');
+      expect(tryRevParse(created.world.local, name), name).toBe(tip);
+      const switched = exec(created.world, `git switch ${name}`);
+      expect(switched.exitCode, name).toBe(0);
+      expect(currentBranchName(switched.world.local), name).toBe(name);
+    }
+
+    const w = oneCommit();
+    const tip = headOid(w.local)!;
+    const made = exec(w, 'git switch -c user@host/feature');
+    expect(made.exitCode).toBe(0);
+    expect(currentBranchName(made.world.local)).toBe('user@host/feature');
+    const back = run(['git switch main'], made.world);
+    expect(currentBranchName(back.local)).toBe('main');
+    const again = exec(back, 'git switch user@host/feature');
+    expect(again.exitCode).toBe(0);
+    expect(currentBranchName(again.world.local)).toBe('user@host/feature');
+    expect(headOid(again.world.local)).toBe(tip);
+    expect(tryRevParse(again.world.local, 'user@host/feature')).toBe(tip);
+
+    const co = exec(oneCommit(), 'git checkout -b co@b+x');
+    expect(co.exitCode).toBe(0);
+    expect(currentBranchName(co.world.local)).toBe('co@b+x');
+  });
+
+  it('still refuses a lone @ and any @{ sequence as branch and tag names, atomically', () => {
+    for (const name of ['@', '@{', 'foo@{bar}', 'a@{b}', 'a/@{b}', '@{b}', 'a@{b']) {
+      const w = oneCommit();
+      const r = exec(w, `git branch ${name}`);
+      expect(r.exitCode, name).toBe(128);
+      expect(r.stderr.join('\n'), name).toBe(`fatal: '${name}' is not a valid branch name`);
+      expect(r.world, name).toBe(w);
+      expect(r.world.local.refs[branchRef(name)], name).toBeUndefined();
+    }
+    for (const name of ['@', 'foo@{bar}', '@{']) {
+      const w = oneCommit();
+      const r = exec(w, `git tag ${name}`);
+      expect(r.exitCode, name).toBe(128);
+      expect(r.stderr.join('\n'), name).toContain(`'${name}' is not a valid tag name.`);
+      expect(r.world, name).toBe(w);
+      expect(r.world.local.refs[tagRef(name)], name).toBeUndefined();
+    }
+    expect(isValidBranchName('@')).toBe(false);
+    expect(isValidBranchName('a@{b}')).toBe(false);
+  });
+
+  it('refuses HEAD as a branch name (branch / switch -c / checkout -b / branch -m) but allows it as a tag', () => {
+    for (const cmd of ['git branch HEAD', 'git switch -c HEAD', 'git checkout -b HEAD']) {
+      const w = oneCommit();
+      const r = exec(w, cmd);
+      expect(r.exitCode, cmd).toBe(128);
+      expect(r.stderr.join('\n'), cmd).toBe("fatal: 'HEAD' is not a valid branch name");
+      expect(r.world, cmd).toBe(w);
+      expect(currentBranchName(r.world.local), cmd).toBe('main');
+      expect(r.world.local.refs[branchRef('HEAD')], cmd).toBeUndefined();
+    }
+    const w = run(['git branch old'], oneCommit());
+    const renamed = exec(w, 'git branch -m old HEAD');
+    expect(renamed.exitCode).toBe(128);
+    expect(renamed.stderr.join('\n')).toBe("fatal: 'HEAD' is not a valid branch name");
+    expect(renamed.world).toBe(w);
+    expect(renamed.world.local.refs[branchRef('old')]).toBeDefined();
+
+    // Plain `git switch HEAD` still means the HEAD commit (detach), not a branch.
+    const detached = exec(oneCommit(), 'git switch HEAD');
+    expect(detached.exitCode).toBe(0);
+    expect(isDetached(detached.world.local)).toBe(true);
+    const tagged = exec(oneCommit(), 'git tag HEAD');
+    expect(tagged.exitCode).toBe(0);
+    expect(tagged.world.local.refs[tagRef('HEAD')]).toBeDefined();
+    const annotated = exec(oneCommit(), 'git tag -a HEAD -m "head tag"');
+    expect(annotated.exitCode).toBe(0);
+    expect(annotated.world.local.refs[tagRef('HEAD')]).toBeDefined();
+
+    // Only the exact name HEAD is reserved: real git accepts these.
+    for (const name of ['head', 'Head', 'HEADx', 'xHEAD', 'HEAD/foo', 'a/HEAD']) {
+      const r = exec(oneCommit(), `git branch ${name}`);
+      expect(r.exitCode, name).toBe(0);
+      expect(r.world.local.refs[branchRef(name)], name).toBeDefined();
+    }
+    expect(isValidBranchName('HEAD')).toBe(false);
+    expect(isValidBranchName('head')).toBe(true);
+  });
+
+  it('keeps refusing the pre-IMP-202 charset, and accepts @/+ at the other ref-creating surfaces', () => {
+    for (const name of ['a..b', 'a~b', 'a^b', 'a:b', 'a?b', 'a*b', 'a[b', 'a\\b', 'a b', 'a\tb', 'a\u0001b',
+      'foo.lock', '.foo', 'foo.', '/foo', 'foo/', 'a//b', '-foo']) {
+      expect(isValidBranchName(name), JSON.stringify(name)).toBe(false);
+    }
+    for (const name of ['foo@bar', 'a+b', '@a', 'a@', '+foo', 'foo+', 'user@host/feature']) {
+      expect(isValidBranchName(name), name).toBe(true);
+    }
+    expect(isValidRefName('refs/heads/foo@bar')).toBe(true);
+    expect(isValidRefName('refs/heads/a@{b}')).toBe(false);
+    expect(isValidRefName('refs/tags/HEAD')).toBe(true);
+    // Plumbing full-ref format in real git accepts refs/heads/HEAD
+    // (update-ref / symbolic-ref / push refspec dst all create it).
+    expect(isValidRefName('refs/heads/HEAD')).toBe(true);
+
+    const w = oneCommit();
+    const upd = exec(w, 'git update-ref refs/heads/a@b HEAD');
+    expect(upd.exitCode).toBe(0);
+    expect(upd.world.local.refs[branchRef('a@b')]).toBeDefined();
+    const badUpd = exec(w, 'git update-ref refs/heads/a@{b} HEAD');
+    expect(badUpd.exitCode).toBe(128);
+    expect(badUpd.stderr.join('\n')).toContain("refusing to update ref with bad name 'refs/heads/a@{b}'");
+    expect(badUpd.world).toBe(w);
+
+    const tagged = exec(w, 'git tag rel+1@x');
+    expect(tagged.exitCode).toBe(0);
+    expect(tagged.world.local.refs[tagRef('rel+1@x')]).toBeDefined();
+
+    const published = run([
+      'git init', 'echo "hello" > README.md', 'git add .', 'git commit -m "initial"',
+      'git remote add origin https://github.com/you/project.git', 'git push -u origin main',
+    ]);
+    const pushed = exec(published, 'git push origin main:foo@bar');
+    expect(pushed.exitCode).toBe(0);
+    expect(pushed.world.origin!.refs[branchRef('foo@bar')]).toBeDefined();
+
+    const pushedHead = exec(published, 'git push origin main:HEAD');
+    expect(pushedHead.exitCode).toBe(0);
+    expect(pushedHead.world.origin!.refs[branchRef('HEAD')]).toBeDefined();
+    expect(pushedHead.world.local.refs[branchRef('HEAD')]).toBeUndefined();
+
+    const badPush = exec(published, 'git push origin main:a@{b}');
+    expect(badPush.exitCode).toBe(128);
+    expect(badPush.stderr.join('\n')).toContain("fatal: invalid refspec 'main:a@{b}'");
+    expect(badPush.world).toBe(published);
+
+    const fetched = exec(published, 'git fetch origin main:foo+bar');
+    expect(fetched.exitCode).toBe(0);
+    expect(fetched.world.local.refs[branchRef('foo+bar')]).toBeDefined();
+
+    const teammate = exec(published, 'teammate push a+b NOTES.md "notes" "m"');
+    expect(teammate.exitCode).toBe(0);
+    expect(teammate.world.origin!.refs[branchRef('a+b')]).toBeDefined();
   });
 });
 

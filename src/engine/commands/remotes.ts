@@ -5,7 +5,7 @@ import {
   remoteRef, resolveRefToOid, resolveSymbolic, setHeadDetached, shortenRef, tagRef, updateRef, walkHistory,
 } from '../refs';
 import { short, writeObject } from '../objects';
-import { commitRange, isValidBranchName } from '../revparse';
+import { commitRange, isValidShortRefName } from '../revparse';
 import { isAncestor, mergeBase } from '../merge/mergeBase';
 import { mergeTrees } from '../merge/mergeTrees';
 import { checkoutTree } from '../worktree';
@@ -268,7 +268,7 @@ const fetch: CommandSpec = {
 
     if (refspec) {
       const [src, dst] = refspec.split(':');
-      if (dst && !isValidBranchName(dst)) throw E.invalidRefspec(refspec);
+      if (dst && !isValidShortRefName(dst)) throw E.invalidRefspec(refspec);
       fetchBranch(src, dst || null);
     } else {
       const onlyBranch = args.positionals.find((x) => x !== remoteName && !x.startsWith('-'));
@@ -354,7 +354,7 @@ const push: CommandSpec = {
     const [srcBranch, dstBranch] = rawBranch.includes(':') ? rawBranch.split(':') : [rawBranch, rawBranch];
     const branch = srcBranch;
     const remoteBranch = dstBranch || srcBranch;
-    if (rawBranch.includes(':') && !isValidBranchName(remoteBranch)) throw E.invalidRefspec(rawBranch);
+    if (rawBranch.includes(':') && !isValidShortRefName(remoteBranch)) throw E.invalidRefspec(rawBranch);
 
     const localRef = branchRef(branch);
     const localTip = resolveRefToOid(repo, localRef);
