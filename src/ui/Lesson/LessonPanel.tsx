@@ -5,6 +5,7 @@ import { HintBlock, Prediction } from './Prediction';
 import { toneFor, TONE_CLASS } from '../../design/tokens';
 import { MODULE_TITLES } from '../../curriculum/concepts';
 import type { Lesson } from '../../curriculum/types';
+import type { World } from '../../engine/types';
 
 interface Props {
   lesson: Lesson;
@@ -22,16 +23,25 @@ interface Props {
   hasNext: boolean;
   onPrediction: (choice: number, correct: boolean) => void;
   predictedChoice?: number;
+  world?: World;
 }
 
 export function LessonPanel(props: Props) {
   const {
     lesson, stepIndex, completedSteps, lessonComplete, hintLevel,
     lessonNumber, lessonTotal, onShowHint, onFillCommand, onResetStep,
-    onResetLesson, onNext, hasNext, onPrediction, predictedChoice,
+    onResetLesson, onNext, hasNext, onPrediction, predictedChoice, world,
   } = props;
 
   const current = lesson.steps[stepIndex];
+  // IMP-045: pitfalls were declared in lesson data but never rendered.
+  const activePitfalls = world && current?.pitfalls
+    ? current.pitfalls.filter((pf) => {
+        try {
+          return pf.when(world, { lastCommand: '', lastResult: null, history: [], worldAtStepStart: world });
+        } catch { return false; }
+      })
+    : [];
   // IMP-016: destructive resets ask twice (one-click "Reset lesson" used to
   // rebuild the world instantly, taking progress in this session with it).
   const [confirmingReset, setConfirmingReset] = useState<'step' | 'lesson' | null>(null);
@@ -128,6 +138,11 @@ export function LessonPanel(props: Props) {
               </div>
             </div>
             )}
+            {activePitfalls.map((pf, i) => (
+              <p key={i} role="status" className="gl-enter rounded-lg border border-warning/50 bg-warning/[0.08] p-2.5 text-[12px] leading-relaxed text-warning">
+                {pf.message}
+              </p>
+            ))}
             <HintBlock hints={current.hints} level={hintLevel} onMore={onShowHint} />
           </div>
         )}

@@ -243,8 +243,8 @@ Let's prove point 1 with real numbers.`,
     ],
     prediction: {
       question: 'Two files in different folders contain exactly the same text. How many blob objects does Git store?',
-      options: ['Two — one per file', 'One — content is addressed by its hash', 'Depends on the file size'],
-      answerIndex: 1,
+      options: ['One — content is addressed by its hash', 'Two — one per file', 'Depends on the file size'],
+      answerIndex: 0,
       explanation:
         'The id is derived from the content alone, so identical content collides deliberately: one blob, referenced from two places in the tree.',
     },
@@ -339,8 +339,8 @@ table not being known yet.`,
     ],
     prediction: {
       question: 'You edit a file and run `git add`. What does plain `git diff` now show?',
-      options: ['The change you just staged', 'Nothing', 'An error'],
-      answerIndex: 1,
+      options: ['The change you just staged', 'An error', 'Nothing'],
+      answerIndex: 2,
       explanation:
         'Plain `git diff` compares the working tree with the index. After `git add` they are identical, so there is nothing to report. Use `--staged` to compare the index against HEAD.',
     },
@@ -383,6 +383,12 @@ Do it twice, on purpose, watching the panel on the right each time.`,
         suggested: ['echo "console.log(2)" > app.js', 'git commit -am "Update app.js"'],
         hints: ['Edit the file, then try `git commit -am "Update app.js"`.'],
         check: c.commitCount(3),
+        pitfalls: [
+          {
+            when: c.all(c.fileContains('app.js', 'console.log(2)'), c.not(c.headFileContains('app.js', 'console.log(2)'))),
+            message: '`git commit -a` only stages files Git already tracks — an untracked file is silently left out. `git add` it first, then commit.',
+          },
+        ],
       },
       {
         id: 'review',
@@ -441,6 +447,12 @@ already tracked, ignoring it does nothing.`,
           c.fileExists('.gitignore'),
           c.not(c.hasUntracked('secrets.env')),
         ),
+        pitfalls: [
+          {
+            when: c.hasUntracked('secrets.env'),
+            message: 'secrets.env is still showing as untracked. The pattern must match the path exactly — and remember .gitignore never untracks a file that is already tracked; that takes `git rm --cached`.',
+          },
+        ],
       },
       {
         id: 'commit-ignore',

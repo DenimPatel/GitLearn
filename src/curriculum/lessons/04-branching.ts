@@ -103,10 +103,10 @@ branch. But your folder genuinely changes on disk.`,
       question: 'You switch from feature to main. Where did feature.txt go?',
       options: [
         'Deleted permanently',
-        'Still in the object database, reachable from the feature branch',
         'Moved to the staging area',
+        'Still in the object database, reachable from the feature branch',
       ],
-      answerIndex: 1,
+      answerIndex: 2,
       explanation:
         'Your working directory shows one snapshot at a time. The file is stored in a commit that the feature branch points at, so switching back restores it.',
     },
@@ -233,8 +233,8 @@ simply ahead of the other.`,
     ],
     prediction: {
       question: 'A fast-forward merge creates how many new commits?',
-      options: ['One merge commit', 'None — the branch label just moves', 'One per commit merged'],
-      answerIndex: 1,
+      options: ['None — the branch label just moves', 'One merge commit', 'One per commit merged'],
+      answerIndex: 0,
       explanation:
         'There is nothing to combine: feature already contains everything main had. Git only updates where the main label points.',
     },
@@ -467,10 +467,10 @@ That is why rebase has a rule attached, in the next lesson.`,
       question: 'After rebasing, are your commits the same objects as before?',
       options: [
         'Yes, they were moved',
-        'No — they are new commits with new ids',
         'Only the most recent one changes',
+        'No — they are new commits with new ids',
       ],
-      answerIndex: 1,
+      answerIndex: 2,
       explanation:
         'A commit id is a hash of its content, and content includes the parent. Give a commit a new parent and it is necessarily a different commit.',
     },
@@ -568,4 +568,66 @@ Notice the squash is decided *before* the fast-forward check. Even a branch that
     ],
     outro: 'Squash merging is how a messy branch becomes a single tidy commit on main.',
   },
+  {
+    id: 'conflict-sequencer',
+    module: 'branching',
+    title: 'Conflict sequencer: abort, resolve, continue',
+    idea: 'A conflicted merge is a paused operation, not a broken repo — abort it, or resolve it and continue.',
+    intro: `\`main\` and \`feature\` both changed the same line of \`config.txt\`, so merging
+will conflict. That puts Git in a *sequencer* state: \`MERGE_HEAD\` exists,
+the index holds conflict stages, and most commands refuse until you decide.
+
+You have three honest ways out, and this lesson drives two of them:
+
+- \`git merge --abort\` — give up cleanly. The tree and index go back to
+  exactly HEAD; \`feature\` is untouched.
+- Resolve by hand — edit the file, \`git add\` it, then \`git commit\` (or
+  \`git merge --continue\`) to conclude the merge.
+- While resolving, \`git checkout --ours/--theirs <file>\` takes one whole
+  side from stage 2 or 3.
+
+The same continue/abort shape governs cherry-pick, revert, and rebase — learn
+it once here.`,
+    scenario: 'conflicting-branches',
+    concepts: ['conflict-resolution', 'merge', 'three-way-merge', 'merge-stages', 'undo'],
+    steps: [
+      {
+        id: 'merge-conflicts',
+        goal: 'Merge feature into main and hit the conflict.',
+        suggested: ['git merge feature'],
+        hints: ['You are on main. `git merge feature`.'],
+        check: c.all(c.conflicted(), c.ranCommandFailing(/git merge feature/)),
+      },
+      {
+        id: 'abort',
+        goal: 'Back out cleanly with `git merge --abort`.',
+        detail: 'Your own version (red) is restored, and feature is untouched.',
+        suggested: ['git merge --abort'],
+        hints: ['`git merge --abort`'],
+        check: c.all(c.conflictResolved(), c.fileContains('config.txt', 'colour = red'), c.commitCount(2)),
+      },
+      {
+        id: 'merge-again',
+        goal: 'Merge again — this time you will finish it.',
+        suggested: ['git merge feature'],
+        hints: ['`git merge feature`, same as before.'],
+        check: c.conflicted(),
+      },
+      {
+        id: 'resolve',
+        goal: 'Settle on purple, write it, and stage the resolution.',
+        suggested: ['echo "colour = purple" > config.txt', 'git add config.txt'],
+        hints: ['Write the settled line, then `git add config.txt` to mark it resolved.'],
+        check: c.all(c.fileContains('config.txt', 'purple'), c.staged('config.txt')),
+      },
+      {
+        id: 'continue',
+        goal: 'Conclude the merge with `git merge --continue`.',
+        suggested: ['git merge --continue'],
+        hints: ['`git merge --continue` creates the merge commit.'],
+        check: c.all(c.headIsMerge(), c.conflictResolved()),
+      },
+    ],
+    outro: 'Abort or continue: a conflict is a question Git is asking you, and either answer is safe. The sequencer pattern repeats for cherry-pick, revert and rebase.',
+  }
 ];

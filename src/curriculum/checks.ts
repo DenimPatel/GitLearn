@@ -202,6 +202,29 @@ export const forcePushed = (): Check => (_w, ctx) =>
 export const prMergedSquash = (): Check => (w) =>
   w.hosting.pullRequests.some((p) => p.status === 'merged' && p.mergeStrategy === 'squash');
 
+export const prMergedRebase = (): Check => (w) =>
+  w.hosting.pullRequests.some((p) => p.status === 'merged' && p.mergeStrategy === 'rebase');
+
+export const prMergedStrategy = (strategy: 'merge' | 'squash' | 'rebase'): Check => (w) =>
+  w.hosting.pullRequests.some((p) => p.status === 'merged' && (p.mergeStrategy ?? 'merge') === strategy);
+
+/** IMP-042: the version of a file in HEAD (not the working copy) contains text. */
+export const indexFileContains = (path: string, text: string): Check => (w) => {
+  const oid = indexFlat(w.local.index)[path];
+  if (!oid) return false;
+  const obj = w.local.objects[oid];
+  return obj?.type === 'blob' && obj.content.includes(text);
+};
+export const indexFileLacks = (path: string, text: string): Check => (w) =>
+  !indexFileContains(path, text)(w, {} as never);
+
+export const headFileContains = (path: string, text: string): Check => (w) => {
+  const oid = flatTreeOfCommit(w.local, headOid(w.local))[path];
+  if (!oid) return false;
+  const obj = w.local.objects[oid];
+  return obj?.type === 'blob' && obj.content.includes(text);
+};
+
 // --- Investigation ---
 
 export const bisectStarted = (): Check => (w) =>

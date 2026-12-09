@@ -239,4 +239,49 @@ The choice is made at merge time, and it is what makes main readable.`,
     ],
     outro: 'main gets one comprehensible commit; the branch’s working history is discarded.',
   },
+  {
+    id: 'pr-rebase-merge',
+    module: 'github',
+    title: 'Landing a PR by rebasing onto main',
+    idea: 'The third landing strategy: replay the PR commits onto the target, one by one, no merge commit.',
+    intro: `You have seen a PR land two ways: a merge commit, and a squash. The third
+strategy is **rebase merge**:
+
+- Each PR commit is replayed onto the tip of the target branch, in order.
+- The result is a straight line — linear history, no merge commit — but every
+  commit keeps its own message and author.
+- The PR branch commits get *new* ids (their parent changed), exactly as in a
+  local rebase.
+
+Teams choose it when they want main linear *and* want to keep individual
+commits. \`--delete-branch\` then removes the source branch on the server, so
+the tidy-up happens in the same step.`,
+    scenario: 'feature-pushed',
+    concepts: ['merge-strategies', 'pull-request', 'github-flow', 'rebase', 'branch-hygiene'],
+    steps: [
+      {
+        id: 'open',
+        goal: 'Open the pull request for add-login.',
+        suggested: ['gh pr create --title "Add login"'],
+        hints: ['`gh pr create --title "Add login"`'],
+        check: c.prOpen(),
+      },
+      {
+        id: 'rebase-merge',
+        goal: 'Land it with a rebase merge, deleting the source branch.',
+        detail: 'Watch origin/main afterwards: the login commit should sit directly on the initial commit — no merge commit.',
+        suggested: ['gh pr merge --rebase --delete-branch'],
+        hints: ['`gh pr merge --rebase --delete-branch`'],
+        check: c.all(c.prMergedRebase(), c.remoteBranchMissing('add-login')),
+      },
+      {
+        id: 'sync',
+        goal: 'Pull main and confirm the history is linear.',
+        suggested: ['git switch main', 'git pull', 'git log --oneline --graph'],
+        hints: ['`git switch main`, `git pull`, then look at the graph.'],
+        check: c.all(c.onBranch('main'), c.linearSince('main'), c.fileInHead('login.js')),
+      },
+    ],
+    outro: 'Merge commit, squash, or rebase: three ways to land the same PR, three different histories on main. Now you have driven all three.',
+  }
 ];

@@ -132,6 +132,7 @@ export default function App() {
       hasNext={!!lesson.next}
       onPrediction={lesson.recordPrediction}
       predictedChoice={lesson.progress.predictionsChosen?.[lesson.lesson.id]}
+      world={engine.world}
     />
   );
 

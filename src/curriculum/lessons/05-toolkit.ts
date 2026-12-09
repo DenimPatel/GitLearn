@@ -198,4 +198,150 @@ The result is as if the typo was never there.`,
     ],
     outro: 'A clean branch is a kindness to your reviewer — and to whoever runs `git blame` later.',
   },
+  {
+    id: 'rename-and-remove',
+    module: 'toolkit',
+    title: 'Renaming and removing files properly',
+    idea: '`git mv` and `git rm` stage the deletion as well as doing it — the index stays honest.',
+    intro: `Deleting a file with plain \`rm\` works, but Git only finds out later, when it
+notices the file is gone. Renaming with plain \`mv\` looks like a deletion plus a
+new file.
+
+Two commands do the whole job in one move:
+
+- \`git mv old new\` — moves the file *and* stages both sides of the rename.
+- \`git rm file\` — deletes the file *and* stages the deletion. It refuses when
+  the file has uncommitted changes you have not staged (use \`-f\` to override).
+- \`git rm --cached file\` — the gentle version: stop tracking the file, but
+  leave it on disk. This is the fix when a file was committed by accident —
+  untrack it, commit the untracking, and add it to \`.gitignore\`.`,
+    scenario: 'two-branches',
+    concepts: ['index', 'three-trees', 'working-directory', 'untracked'],
+    steps: [
+      {
+        id: 'rename',
+        goal: 'Rename app.js to main.js with `git mv`.',
+        detail: 'Both the deletion of app.js and the addition of main.js are already staged.',
+        suggested: ['git mv app.js main.js'],
+        hints: ['`git mv app.js main.js`'],
+        check: c.all(c.staged('main.js'), c.not(c.staged('app.js')), c.fileAbsent('app.js'), c.fileExists('main.js')),
+      },
+      {
+        id: 'commit-rename',
+        goal: 'Commit the rename.',
+        suggested: ['git commit -m "Rename app.js to main.js"'],
+        hints: ['`git commit -m "Rename app.js to main.js"`.'],
+        check: c.all(c.fileInHead('main.js'), c.fileNotInHead('app.js')),
+      },
+      {
+        id: 'add-junk',
+        goal: 'Create and commit a junk.txt you are about to remove properly.',
+        suggested: ['echo "delete me" > junk.txt', 'git add junk.txt', 'git commit -m "Add junk.txt"'],
+        hints: ['Create it, add it, commit it — then remove it the Git way.'],
+        check: c.fileInHead('junk.txt'),
+      },
+      {
+        id: 'remove',
+        goal: 'Remove junk.txt with `git rm` and commit the removal.',
+        detail: 'Plain `rm` would have left the deletion unstaged. `git rm` stages it for you.',
+        suggested: ['git rm junk.txt', 'git commit -m "Remove junk.txt"'],
+        hints: ['`git rm junk.txt`, then commit.'],
+        check: c.all(c.fileAbsent('junk.txt'), c.fileNotInHead('junk.txt')),
+        pitfalls: [
+          {
+            when: c.fileAbsent('junk.txt'),
+            message: 'That is the file gone — but if the deletion is not staged yet, `git status` will show it as "deleted: junk.txt" waiting for `git add`. `git rm` would have staged it in one step.',
+          },
+        ],
+      },
+      {
+        id: 'add-keep',
+        goal: 'Create keep.txt and commit it — you want it on disk, but untracked.',
+        suggested: ['echo "local only" > keep.txt', 'git add keep.txt', 'git commit -m "Add keep.txt"'],
+        hints: ['Create, add and commit keep.txt first.'],
+        check: c.fileInHead('keep.txt'),
+      },
+      {
+        id: 'uncache',
+        goal: 'Untrack keep.txt without deleting it, using `git rm --cached`.',
+        detail: 'Committing this stages the untracking. In real life you would also add keep.txt to .gitignore first, so it stays untracked.',
+        suggested: ['git rm --cached keep.txt'],
+        hints: ['`git rm --cached keep.txt` — note the file still exists afterwards.'],
+        check: c.all(c.not(c.staged('keep.txt')), c.fileExists('keep.txt'), c.hasUntracked('keep.txt')),
+      },
+    ],
+    outro: 'Renames and removals are index operations as much as filesystem ones — `git mv`/`git rm` keep all three trees in step.',
+  },
+  {
+    id: 'partial-staging',
+    module: 'toolkit',
+    title: 'Partial staging: `git add -p`',
+    idea: 'Stage one hunk now, the rest later — the index is a draft you compose, not all-or-nothing.',
+    intro: `Sometimes a file contains two unrelated changes: a typo fix, and half of a
+feature you are not ready to commit. \`git add file\` stages both or neither.
+
+\`git add -p <file>\` walks the diff hunk by hunk and stages only the hunks
+you accept. In a real terminal it prompts after every hunk; this simulator
+stages the **first hunk** and leaves the rest unstaged, saying so out loud —
+then a plain \`git add <file>\` stages the remainder.
+
+That makes the index what it always was: a *draft* of the next commit, which
+you can compose deliberately, one hunk at a time.`,
+    scenario: 'one-commit',
+    concepts: ['staging', 'index', 'diff', 'three-trees'],
+    steps: [
+      {
+        id: 'create',
+        goal: 'Create a nine-line story.txt and commit it.',
+        suggested: [
+          'echo "one" > story.txt',
+          'echo "two" >> story.txt',
+          'echo "three" >> story.txt',
+          'echo "four" >> story.txt',
+          'echo "five" >> story.txt',
+          'echo "six" >> story.txt',
+          'echo "seven" >> story.txt',
+          'echo "eight" >> story.txt',
+          'echo "nine" >> story.txt',
+          'git add story.txt',
+          'git commit -m "Add story"',
+        ],
+        hints: ['Build the file line by line with `>` then `>>`, add and commit it.'],
+        check: c.fileInHead('story.txt'),
+      },
+      {
+        id: 'edit-both-ends',
+        goal: 'Change the first line and the last line, leaving the middle untouched.',
+        suggested: [
+          'echo "ONE (edited)" > story.txt',
+          'echo "two" >> story.txt',
+          'echo "three" >> story.txt',
+          'echo "four" >> story.txt',
+          'echo "five" >> story.txt',
+          'echo "six" >> story.txt',
+          'echo "seven" >> story.txt',
+          'echo "eight" >> story.txt',
+          'echo "NINE (edited)" >> story.txt',
+        ],
+        hints: ['Rewrite the file with the first and last lines changed.'],
+        check: c.all(c.fileContains('story.txt', 'ONE (edited)'), c.fileContains('story.txt', 'NINE (edited)')),
+      },
+      {
+        id: 'patch-stage',
+        goal: 'Stage only the first hunk with `git add -p`.',
+        detail: 'Check the Index column of the three trees: the first line is the new one, the last is still the old one.',
+        suggested: ['git add -p story.txt'],
+        hints: ['`git add -p story.txt` stages the first hunk here.'],
+        check: c.all(c.indexFileContains('story.txt', 'ONE (edited)'), c.indexFileLacks('story.txt', 'NINE (edited)')),
+      },
+      {
+        id: 'stage-rest',
+        goal: 'Stage the rest and commit both changes.',
+        suggested: ['git add story.txt', 'git commit -m "Edit story opening and ending"'],
+        hints: ['`git add story.txt`, then commit.'],
+        check: c.all(c.headFileContains('story.txt', 'ONE (edited)'), c.headFileContains('story.txt', 'NINE (edited)')),
+      },
+    ],
+    outro: 'Hunk by hunk, the index becomes exactly the commit you meant to write — nothing more sneaks in.',
+  }
 ];

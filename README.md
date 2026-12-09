@@ -8,7 +8,7 @@ commit graph and the remote — all on screen at once.
 
 ## What it teaches
 
-71 lessons across 12 modules, sequenced by mental model rather than by command.
+76 lessons across 12 modules, sequenced by mental model rather than by command.
 Each command is introduced as the answer to a question you already feel, and the
 whole curriculum is organised around five ideas:
 
@@ -65,7 +65,7 @@ three-way merges are distinguished. Nothing is faked.
 ```bash
 npm install
 npm run dev      # http://localhost:5173/GitLearn/
-npm test         # 202 engine + curriculum tests
+npm test         # engine + curriculum tests (see below for counts)
 npm run build    # type-check and build to dist/
 ```
 

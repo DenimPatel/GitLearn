@@ -16,6 +16,7 @@ import { blobFromWorktree, ignored, normalizePath, worktreeFlat } from '../workt
 import { renderStatus, status } from '../status';
 import { signature, formatDate } from '../clock';
 import { unifiedDiff, summaryLine } from '../diff/unified';
+import { diffLines, splitLines } from '../diff/lcs';
 import type { Oid, Repository } from '../types';
 
 const init: CommandSpec = {
@@ -41,6 +42,27 @@ function stagePath(repo: Repository, path: string): boolean {
   return wasUnmerged;
 }
 
+/** Applies only the first change-group (hunk) of old→new; the rest stays old. */
+function firstHunkPartial(oldStr: string, newStr: string): string {
+  const ops = diffLines(splitLines(oldStr), splitLines(newStr));
+  const changed = ops.map((o) => o.type !== 'eq');
+  const first = changed.indexOf(true);
+  if (first === -1) return oldStr;
+  let end = first;
+  for (;;) {
+    const next = changed.indexOf(true, end + 1);
+    if (next !== -1 && next - end <= 6) end = next; else break;
+  }
+  const lines: string[] = [];
+  ops.forEach((op, i) => {
+    if (op.type === 'eq') lines.push(op.line);
+    else if (i <= end) { if (op.type === 'ins') lines.push(op.line); }
+    else if (op.type === 'del') lines.push(op.line);
+  });
+  const joined = lines.join('\n');
+  return joined === '' ? '' : joined + '\n';
+}
+
 /** Expands a pathspec: '.' and '-A' mean everything, otherwise an exact path. */
 function resolvePathspecs(repo: Repository, specs: string[], all: boolean): string[] {
   const candidates = new Set([
@@ -64,7 +86,7 @@ function resolvePathspecs(repo: Repository, specs: string[], all: boolean): stri
 const add: CommandSpec = {
   name: 'add', summary: 'Stage changes for the next commit',
   syntax: 'git add <file>  |  git add .',
-  flags: [{ long: 'all', short: 'A', arg: 'none' }, { long: 'update', short: 'u', arg: 'none' }, { long: 'force', short: 'f', arg: 'none' }],
+  flags: [{ long: 'all', short: 'A', arg: 'none' }, { long: 'update', short: 'u', arg: 'none' }, { long: 'force', short: 'f', arg: 'none' }, { long: 'patch', short: 'p', arg: 'none' }, { long: 'interactive', short: 'i', arg: 'none' }],
   // -f also stages explicitly-named ignored files, as in real git.
   concepts: ['index', 'staging', 'conflict-resolution'],
   handler: ({ world, args, out }) => {
@@ -80,6 +102,24 @@ const add: CommandSpec = {
           throw E.shell(`The following paths are ignored by one of your .gitignore files:\n${p}\nhint: Use -f if you really want to add them.`);
         }
       }
+    }
+    // IMP-044: `git add -p` stages the first hunk only. A real terminal asks
+    // hunk by hunk; this simulator stages the first hunk and says so, leaving
+    // the rest unstaged for a follow-up `git add`.
+    if (hasFlag(args, 'patch', 'interactive')) {
+      for (const p of paths) {
+        const wtContent = repo.worktree.files[p];
+        if (wtContent === undefined) continue;
+        const idxOid = indexFlat(repo.index)[p];
+        const oldContent = idxOid ? readBlob(repo, idxOid).content : '';
+        if (oldContent === wtContent) continue;
+        const partial = firstHunkPartial(oldContent, wtContent);
+        indexSet(repo.index, p, writeObject(repo, { type: 'blob', content: partial }));
+        const rest = partial === wtContent ? null : 'the rest is still unstaged';
+        out.line(rest ? `Staged first hunk of ${p} (${rest}).` : `Staged ${p}.`);
+        out.event({ type: 'file-staged', path: p });
+      }
+      return;
     }
     for (const p of paths) {
       const before = indexFlat(repo.index)[p];
@@ -115,6 +155,34 @@ const rm: CommandSpec = {
       out.line(`rm '${p}'`);
       out.event({ type: 'file-staged', path: p });
     }
+  },
+};
+
+const mv: CommandSpec = {
+  name: 'mv', summary: 'Rename or move a tracked file (and stage the rename)',
+  syntax: 'git mv <old> <new>',
+  flags: [{ long: 'force', short: 'f', arg: 'none' }],
+  concepts: ['index', 'three-trees'],
+  handler: ({ world, args, out }) => {
+    const repo = requireRepo(world);
+    const [rawSrc, rawDest] = args.positionals;
+    if (!rawSrc || !rawDest) throw E.shell('fatal: Renaming or copying requires 2 arguments');
+    const src = normalizePath(rawSrc);
+    const dest = normalizePath(rawDest);
+    if (indexFlat(repo.index)[src] === undefined) {
+      throw E.shell(`fatal: not under version control, source=${src}`);
+    }
+    if (indexFlat(repo.index)[dest] !== undefined && args.flags.force === undefined) {
+      throw E.shell(`fatal: destination exists, source=${src}, destination=${dest}`);
+    }
+    const content = repo.worktree.files[src];
+    if (content === undefined) throw E.shell(`fatal: cannot move '${src}': No such file or directory`);
+    delete repo.worktree.files[src];
+    repo.worktree.files[dest] = content;
+    indexRemove(repo.index, src);
+    indexSet(repo.index, dest, blobFromWorktree(repo, dest));
+    out.line(`rename ${src} => ${dest}`);
+    out.event({ type: 'file-staged', path: dest });
   },
 };
 
@@ -470,5 +538,5 @@ const diff: CommandSpec = {
   },
 };
 
-register(init, add, rm, commit, statusCmd, log, show, diff);
+register(init, add, rm, mv, commit, statusCmd, log, show, diff);
 export { stagePath, resolvePathspecs, decorate, statBetween };

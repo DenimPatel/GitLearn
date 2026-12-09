@@ -58,6 +58,12 @@ describe('lessons', () => {
       let world: World = runScenario(lesson.scenario);
       const history: CommandResult[] = [];
 
+      // IMP-049: boss-level is deliberately unguided — there is no suggested
+      // command to replay, so assert its honesty instead of completability.
+      if (lesson.id === 'boss-level') {
+        for (const step of lesson.steps) expect(step.suggested, `boss step ${step.id}`).toEqual([]);
+        return;
+      }
       for (const step of lesson.steps) {
         const worldAtStepStart = world;
         for (const cmd of step.suggested) {
@@ -83,6 +89,14 @@ describe('lessons', () => {
 });
 
 describe('curriculum shape', () => {
+  it('counts are stable and match the README (IMP-039)', async () => {
+    const { default: readme } = await import('../../../README.md?raw');
+    const steps = LESSONS.reduce((n, l) => n + l.steps.length, 0);
+    expect(LESSONS.length).toBeGreaterThan(0);
+    expect(readme, 'README lesson count drifted from the curriculum').toContain(`${LESSONS.length} lessons`);
+    expect(steps).toBeGreaterThan(LESSONS.length * 2);
+  });
+
   it('covers every concept in the inventory with at least one lesson', () => {
     const covered = new Set(LESSONS.flatMap((l) => l.concepts));
     const uncovered = Object.keys(CONCEPTS_BY_ID).filter((id) => !covered.has(id));

@@ -71,8 +71,8 @@ the edit and only un-stages it.`,
     ],
     prediction: {
       question: 'After `git restore --staged app.js`, what happened to your edit?',
-      options: ['It was thrown away', 'It is still in the file, just not staged', 'It was committed'],
-      answerIndex: 1,
+      options: ['It was thrown away', 'It was committed', 'It is still in the file, just not staged'],
+      answerIndex: 2,
       explanation:
         '--staged only touches the index. Your working file is never modified by it, which is what makes it the safe half of restore.',
     },
@@ -176,11 +176,11 @@ Only \`--hard\` can lose work — and even then, the commits themselves survive.
     prediction: {
       question: 'You run `git reset --hard HEAD~1`. What happens to the commit you moved off?',
       options: [
-        'It is permanently deleted immediately',
         'It still exists, just with nothing pointing at it',
+        'It is permanently deleted immediately',
         'It moves to the stash',
       ],
-      answerIndex: 1,
+      answerIndex: 0,
       explanation:
         'The commit object stays in the database. Only the branch label moved. The reflog still records where it was, which is how you get it back.',
     },
@@ -380,9 +380,68 @@ remove, and removes nothing.`,
         suggested: ['git clean -fx'],
         hints: ['`-x` includes ignored paths.'],
         check: c.fileAbsent('debug.log'),
+        pitfalls: [
+          {
+            when: c.fileExists('debug.log'),
+            message: 'debug.log is still here: plain `git clean -f` deliberately leaves ignored files alone. `-x` extends clean to them — preview with `git clean -n -x` first.',
+          },
+        ],
       },
     ],
     outro: `Two different tools for two different situations: \`restore\` for tracked
 content, \`clean\` for everything else.`,
   },
+  {
+    id: 'amend-forgot',
+    module: 'undo',
+    title: 'Amend: the forgot-to-add fix',
+    idea: 'Left a file out of the last commit? Amend the commit to include it — same count, new id.',
+    intro: `The most common reason to amend is not the message. It is this:
+
+You commit, look at the tree, and realize the file you meant to include is
+still sitting there untracked — or you spot the typo you just introduced.
+
+\`git commit --amend\` folds your *currently staged* changes into the last
+commit and replaces it with a new one (new id, same parent). \`--no-edit\`
+keeps the message exactly as it was, which is what you want for the
+forgot-a-file case — and in scripts, where there is no editor to open.
+
+One warning, which the teamwork module returns to: amending a commit you have
+already pushed rewrites published history. Amend freely before pushing; after
+pushing, prefer a new commit (or amend + \`--force-with-lease\` when it is
+your own branch and nobody else is on it).`,
+    scenario: 'one-commit',
+    concepts: ['amend', 'undo', 'commit-object', 'index'],
+    steps: [
+      {
+        id: 'edit',
+        goal: 'Add a second line to README.md and stage it.',
+        suggested: ['echo "extra line" >> README.md', 'git add README.md'],
+        hints: ['`echo "extra line" >> README.md` appends, then `git add README.md`.'],
+        check: c.all(c.staged('README.md'), c.fileContains('README.md', 'extra line')),
+      },
+      {
+        id: 'amend-no-edit',
+        goal: 'Fold it into the last commit without changing the message.',
+        detail: 'The commit count stays at one. The id changes — check with `git log --oneline`.',
+        suggested: ['git commit --amend --no-edit'],
+        hints: ['`git commit --amend --no-edit`'],
+        check: c.all(c.commitCount(1), c.headFileContains('README.md', 'extra line'), c.headMessageMatches(/^Initial commit$/)),
+        pitfalls: [
+          {
+            when: c.commitCount(2),
+            message: 'That created a second commit instead of amending. Undo it with `git reset --soft HEAD~1`, then use `git commit --amend --no-edit`.',
+          },
+        ],
+      },
+      {
+        id: 'amend-message',
+        goal: 'Now fix the message too, in one more amend.',
+        suggested: ['git commit --amend -m "Initial commit (with extra line)"'],
+        hints: ['`git commit --amend -m "Initial commit (with extra line)"`'],
+        check: c.all(c.commitCount(1), c.headMessageMatches(/extra line/)),
+      },
+    ],
+    outro: 'Amend is a pre-push tool: stage the forgotten change, amend, and the history nobody has seen yet simply looks like it was always that way.',
+  }
 ];

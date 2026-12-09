@@ -247,4 +247,56 @@ says \`BROKEN\`, and once broken it stays broken.`,
     ],
     outro: 'Bisect is just binary search — and it is the fastest way to a bug’s origin.',
   },
+  {
+    id: 'rev-path',
+    module: 'investigating',
+    title: 'Getting an old version of a file: `rev:path`',
+    idea: '`HEAD~1:file` names a file inside an old snapshot — read it, or restore it, without moving.',
+    intro: `You rarely want to check out an old commit just to see one file as it was.
+Revision syntax lets you name the file *inside* that snapshot directly:
+
+- \`git show HEAD~1:app.js\` — print app.js as of one commit ago.
+- \`git rev-parse HEAD^2\` — resolve revision expressions (\`~\` walks first
+  parents, \`^\` picks a specific parent; \`^0\` is the commit itself).
+- \`git restore --source HEAD~1 app.js\` — copy that old version back into
+  your working tree, unstaged, ready to edit or commit as a revert-by-hand.
+
+Paths and revisions are different namespaces, which is why \`show\` uses the
+\`:\` separator: left of it a revision, right of it a path inside its tree.`,
+    scenario: 'small-history',
+    concepts: ['log-reading', 'code-archaeology', 'history', 'parent', 'undo'],
+    steps: [
+      {
+        id: 'show-old',
+        goal: 'Print app.js as it was one commit ago.',
+        detail: 'small-history changed app.js in the last commit, so HEAD~1 holds `console.log(1)`.',
+        suggested: ['git show HEAD~1:app.js'],
+        hints: ['`git show HEAD~1:app.js` — revision, colon, path.'],
+        check: c.ranCommand(/^git show HEAD~1:app\.js/),
+      },
+      {
+        id: 'revparse',
+        goal: 'Resolve HEAD~1 and HEAD^ to full ids with `git rev-parse`.',
+        suggested: ['git rev-parse HEAD~1', 'git rev-parse HEAD^'],
+        hints: ['`git rev-parse HEAD~1` then `git rev-parse HEAD^` — same commit, two spellings.'],
+        check: c.all(c.ranCommand(/^git rev-parse HEAD~1/), c.ranCommand(/rev-parse HEAD\^/)),
+      },
+      {
+        id: 'restore-old',
+        goal: 'Bring the old app.js back into your working tree with `git restore --source`.',
+        detail: 'This does not move HEAD or the index — the old version lands as an unstaged edit you can inspect, keep, or discard.',
+        suggested: ['git restore --source HEAD~1 app.js'],
+        hints: ['`git restore --source HEAD~1 app.js`, then `cat app.js`.'],
+        check: c.all(c.fileContains('app.js', 'console.log(1)'), c.ranCommand(/git restore --source HEAD~1 app\.js/)),
+      },
+      {
+        id: 'discard',
+        goal: 'Discard that borrowed version again, back to HEAD’s.',
+        suggested: ['git restore app.js'],
+        hints: ['Plain `git restore app.js` takes the index (here: HEAD) version.'],
+        check: c.fileContains('app.js', 'console.log(2)'),
+      },
+    ],
+    outro: 'Revision-plus-path is how you answer "what did this file say then?" without leaving where you are.',
+  }
 ];

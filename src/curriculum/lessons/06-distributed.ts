@@ -193,8 +193,8 @@ git merge origin/main                 # ok, bring it in
     ],
     prediction: {
       question: 'You run `git fetch`. What changed in your working directory?',
-      options: ['Their new files appeared', 'Nothing', 'Your branch moved forward'],
-      answerIndex: 1,
+      options: ['Nothing', 'Your branch moved forward', 'Their new files appeared'],
+      answerIndex: 0,
       explanation:
         'Fetch only writes remote-tracking refs and downloads objects. Your branch, index and working tree are untouched — that is precisely why it is always safe.',
     },
