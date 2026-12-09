@@ -42,6 +42,12 @@ teammate's commit. Hold that thought for the next lesson.`,
         suggested: ['git push --force'],
         hints: ['`git push --force`.'],
         check: c.forcePushed(),
+        pitfalls: [
+          {
+            when: c.not(c.pushed('add-login')),
+            message: 'Hold on: --force overwrites the remote branch unconditionally. If a teammate pushed since your last fetch, their commit is about to be deleted — that is exactly what --force-with-lease (next lesson) exists to prevent.',
+          },
+        ],
       },
     ],
     outro: `--force is a loaded gun pointed at your teammates' commits. The next lesson
@@ -96,6 +102,16 @@ losing a commit, and the failure names the reason.`,
         check: c.ranCommand(/^git fetch/),
       },
     ],
+    prediction: {
+      question: 'You run `git push --force-with-lease` without fetching first, even though a teammate pushed since. What happens?',
+      options: [
+        'It overwrites the remote anyway, like plain --force',
+        'It refuses — the remote is not where your cached tracking ref expects it',
+        'It merges both versions automatically',
+      ],
+      answerIndex: 1,
+      explanation: 'The lease compares origin/add-login with your cached refs/remotes/origin/add-login. They differ, so the push refuses instead of deleting your teammate’s commit. Fetch first, look, then decide.',
+    },
     outro: `Use \`--force-with-lease\` instead of \`--force\` by habit. It lets you
 rewrite your own history while refusing to discard anyone else's.`,
   },

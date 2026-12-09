@@ -140,6 +140,14 @@ code?" into "where did it come from?".`,
         hints: ['`--author` matches the name or email.'],
         check: c.ranCommand(/--author/),
       },
+      {
+        id: 'range',
+        goal: 'Blame only lines 2–3 of story.txt.',
+        detail: 'On a 500-line file, -L keeps the annotation focused on the lines you care about.',
+        suggested: ['git blame -L 2,3 story.txt'],
+        hints: ['`git blame -L 2,3 story.txt`.'],
+        check: c.ranCommand(/blame -L 2,3/),
+      },
     ],
     outro: 'Every line has a commit; every commit has a reason. These commands find it.',
   },
@@ -244,6 +252,28 @@ says \`BROKEN\`, and once broken it stays broken.`,
         hints: ['`git bisect reset`.'],
         check: c.all(c.onBranch('main'), c.isClean()),
       },
+      {
+        id: 'start-explicit',
+        goal: 'Start again, naming both ends up front.',
+        detail: '`git bisect start <bad> <good>` jumps straight to a midpoint — here between HEAD (broken) and the root (good).',
+        suggested: ['git bisect start HEAD HEAD~7', 'cat app.txt'],
+        hints: ['`git bisect start HEAD HEAD~7` — bad first, then good.'],
+        check: c.all(c.ranCommand(/bisect start HEAD HEAD~7/), c.fileContains('app.txt', 'BROKEN')),
+      },
+      {
+        id: 'skip-one',
+        goal: 'Skip the midpoint — pretend this commit cannot be tested.',
+        suggested: ['git bisect skip'],
+        hints: ['`git bisect skip` moves to another candidate without judging this one.'],
+        check: c.ranCommand(/bisect skip/),
+      },
+      {
+        id: 'reset-again',
+        goal: 'Abandon this second bisect and go home.',
+        suggested: ['git bisect reset'],
+        hints: ['`git bisect reset` returns to main.'],
+        check: c.all(c.onBranch('main'), c.isClean()),
+      },
     ],
     outro: 'Bisect is just binary search — and it is the fastest way to a bug’s origin.',
   },
@@ -298,5 +328,144 @@ Paths and revisions are different namespaces, which is why \`show\` uses the
       },
     ],
     outro: 'Revision-plus-path is how you answer "what did this file say then?" without leaving where you are.',
-  }
+  },
+  {
+    id: 'reading-patches',
+    module: 'investigating',
+    title: 'Reading a patch: `log -p` and `show --stat`',
+    idea: 'A commit is a snapshot, but humans review the diff it introduced — these two views show it.',
+    intro: `\`git log\` tells you *that* a commit happened. \`git log -p\` shows the patch
+each commit introduced against its first parent — the lines added and removed,
+with three lines of context.
+
+For a quick shape of a change, \`git show --stat <commit>\` prints the file
+list with insertion/deletion counts instead of the full patch. Reviewers read
+stat first, then open the hunks that matter.`,
+    scenario: 'small-history',
+    concepts: ['log-reading', 'diff', 'history'],
+    steps: [
+      { id: 'patch', goal: 'See the latest commit as a patch.',
+        detail: 'The newest commit changed app.js from `console.log(1)` to `console.log(2)` — look for the `-`/`+` pair.',
+        suggested: ['git log -p -n 1'],
+        hints: ['`git log -p -n 1` limits to the newest commit.'],
+        check: c.ranCommand(/^git log -p/) },
+      { id: 'stat', goal: 'See the same commit as a stat summary instead.',
+        suggested: ['git show --stat HEAD'],
+        hints: ['`git show --stat HEAD` — files changed, insertions, deletions.'],
+        check: c.ranCommand(/^git show --stat/) },
+      { id: 'graph', goal: 'Put the whole graph on one line per commit.',
+        suggested: ['git log --oneline --graph --all'],
+        hints: ['`--oneline --graph --all` shows every ref’s commits as a graph.'],
+        check: c.ranCommand(/--graph --all/) },
+    ],
+    outro: 'Patches answer "what changed?", stats answer "how big was it?", the graph answers "where does it sit?".',
+  },
+  {
+    id: 'describe-version',
+    module: 'investigating',
+    title: 'Naming a commit: `git describe`',
+    idea: 'describe turns "some commit" into `v1.0-2-gabc1234` — the nearest tag, the distance, and HEAD’s id.',
+    intro: `Releases need names a human can say. \`git describe\` finds the most recent
+tag reachable from HEAD and reports:
+
+- the tag,
+- how many commits sit between it and HEAD (\`tag..HEAD\`),
+- \`-g\` plus HEAD's abbreviated id.
+
+By default only **annotated** tags count — real releases are annotated, with a
+message and a tagger. \`--tags\` admits lightweight tags too, which is the
+difference that matters here: this history has an annotated \`v1.0\` two commits
+back and a lightweight \`v1.1\` one commit back.`,
+    scenario: 'tagged-history',
+    concepts: ['tag', 'annotated-tag', 'code-archaeology', 'ref'],
+    steps: [
+      { id: 'plain', goal: 'Describe HEAD (annotated tags only).',
+        suggested: ['git describe'],
+        hints: ['Just `git describe` — nearest annotated tag is v1.0, two commits back.'],
+        check: c.ranCommand(/^git describe$/) },
+      { id: 'with-tags', goal: 'Include lightweight tags.',
+        detail: 'Now v1.1 (one commit back) wins over v1.0.',
+        suggested: ['git describe --tags'],
+        hints: ['`git describe --tags` admits lightweight tags.'],
+        check: c.ranCommand(/^git describe --tags/) },
+      { id: 'abbrev0', goal: 'Get just the tag name.',
+        suggested: ['git describe --abbrev=0'],
+        hints: ['`--abbrev=0` drops the distance and hash suffix.'],
+        check: c.ranCommand(/--abbrev=0/) },
+      { id: 'tag-head', goal: 'Tag HEAD v1.2 and describe again.',
+        suggested: ['git tag v1.2', 'git describe --tags'],
+        hints: ['Tag HEAD, then describe — distance zero.'],
+        check: c.all(c.tagExists('v1.2'), c.ranCommand(/describe --tags/)) },
+    ],
+    outro: 'describe is how build systems stamp versions: nearest tag, distance, commit — no guessing from log output.',
+  },
+  {
+    id: 'fsck-practice',
+    module: 'investigating',
+    title: 'fsck and the dangling commit',
+    idea: 'A reset-away commit is unreachable from every ref — fsck finds it, the reflog rescues it.',
+    intro: `\`git reset --hard HEAD~1\` moved the branch back, but the abandoned commit
+still sits in the object database, reachable only through the reflog.
+
+\`git fsck\` reports exactly this: **dangling** objects no ref can reach. In
+real git, reflog entries protect those objects from \`gc\` for about 90 days —
+long enough to change your mind. That is the whole "nothing is truly lost"
+story, and here you can run it end to end.`,
+    scenario: 'dangling-commit',
+    concepts: ['nothing-is-lost', 'recovery', 'reflog', 'object-database'],
+    steps: [
+      { id: 'fsck', goal: 'Find the dangling commit.',
+        suggested: ['git fsck'],
+        hints: ['`git fsck` lists dangling objects — one commit should appear.'],
+        check: c.ranCommand(/^git fsck/) },
+      { id: 'reflog', goal: 'Find the lost commit in the reflog.',
+        suggested: ['git reflog'],
+        hints: ['`git reflog` — the reset entry remembers where HEAD was.'],
+        check: c.ranCommand(/^git reflog/) },
+      { id: 'rescue', goal: 'Reset back to the lost commit.',
+        detail: '`HEAD@{1}` is where HEAD was before the reset — the “Second commit”.',
+        suggested: ['git reset --hard HEAD@{1}'],
+        hints: ['`git reset --hard HEAD@{1}` restores the abandoned tree.'],
+        check: c.fileContains('a.txt', 'two') },
+      { id: 'clean-fsck', goal: 'Confirm nothing dangles now.',
+        suggested: ['git fsck'],
+        hints: ['Run `git fsck` again — the commit is reachable from main again.'],
+        check: c.all(c.ranCommand(/^git fsck/), c.fileInHead('a.txt'), c.headFileContains('a.txt', 'two')) },
+    ],
+    outro: 'fsck is the coroner and the reflog is the witness: between them, “lost” commits are rarely lost for long.',
+  },
+  {
+    id: 'comparing-ranges',
+    module: 'investigating',
+    title: 'Comparing ranges: `HEAD`, `A..B`, and diffs between commits',
+    idea: 'Revision ranges are how you ask precise questions: what changed since X, what is in Y..Z.',
+    intro: `\`A..B\` means “reachable from B, not from A” — the commits B added since A.
+\`git diff A B\` compares the two trees directly. \`git diff HEAD\` compares
+HEAD against your working tree — the single most useful “what have I done?”
+question in daily work.
+
+This history has three commits. The questions below are the ones you will ask
+of real histories hundreds of commits long.`,
+    scenario: 'small-history',
+    concepts: ['log-reading', 'history', 'diff', 'three-trees'],
+    steps: [
+      { id: 'range-log', goal: 'List only the commits after HEAD~2.',
+        suggested: ['git log --oneline HEAD~2..HEAD'],
+        hints: ['`git log --oneline HEAD~2..HEAD` — two commits.'],
+        check: c.ranCommand(/HEAD~2\.\.HEAD/) },
+      { id: 'range-diff', goal: 'Diff the last two commits against each other.',
+        suggested: ['git diff HEAD~1 HEAD'],
+        hints: ['`git diff HEAD~1 HEAD` compares those two trees.'],
+        check: c.ranCommand(/^git diff HEAD~1 HEAD/) },
+      { id: 'diff-head', goal: 'Make an uncommitted edit and diff against HEAD.',
+        suggested: ['echo "wip" >> app.js', 'git diff HEAD'],
+        hints: ['Append a line, then `git diff HEAD` sees worktree vs HEAD.'],
+        check: c.all(c.fileContains('app.js', 'wip'), c.ranCommand(/git diff HEAD/)) },
+      { id: 'discard', goal: 'Discard the edit again.',
+        suggested: ['git restore app.js'],
+        hints: ['`git restore app.js` drops the uncommitted line.'],
+        check: c.fileContains('app.js', 'console.log(2)') },
+    ],
+    outro: 'Ranges turn history into questions with exact answers — sets of commits, pairs of trees.',
+  },
 ];

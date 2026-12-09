@@ -187,6 +187,9 @@ export const tagReachable = (tag: string): Check => (w) => {
   return !!head && isAncestor(w.local, commit, head);
 };
 
+export const remoteTrackingMissing = (name: string): Check => (w) =>
+  w.local.refs[`refs/remotes/origin/${name}`] === undefined;
+
 export const remoteBranchMissing = (name: string): Check => (w) =>
   !!w.origin && resolveRefToOid(w.origin, branchRef(name)) === null;
 

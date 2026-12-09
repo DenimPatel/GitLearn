@@ -196,6 +196,8 @@ const commit: CommandSpec = {
     { long: 'allow-empty', arg: 'none' },
     { long: 'no-edit', arg: 'none' },
     { long: 'fixup', arg: 'required' },
+    { long: 'gpg-sign', short: 'S', arg: 'optional' },
+    { long: 'no-verify', arg: 'none' },
   ],
   concepts: ['commit-object', 'snapshot', 'index', 'branch-advance'],
   handler: ({ world, args, out }) => {
@@ -203,6 +205,12 @@ const commit: CommandSpec = {
     if (repo.operation.kind === 'rebase') throw E.cannotCommitDuringRebase();
     if (hasUnmerged(repo.index)) throw E.unmergedFiles();
     if (!repo.config['user.name'] || !repo.config['user.email']) throw E.identityUnknown();
+    // IMP-143: -S checks for a signing key like real git (and refuses without
+    // one), but this simulator performs no cryptography — it says so.
+    const wantSign = args.flags['gpg-sign'] !== undefined;
+    if (wantSign && !repo.config['user.signingkey']) {
+      throw E.shell('error: gpg failed to sign the data\nerror: signing key not configured (set user.signingkey first)');
+    }
 
     if (args.flags.all !== undefined) {
       // -a stages modifications and deletions of already-tracked paths only.
@@ -246,6 +254,7 @@ const commit: CommandSpec = {
 
     const rootNote = !parents.length ? ' (root-commit)' : '';
     out.line(`[${headLabel(repo)}${rootNote} ${short(oid)}] ${firstLine(message)}`);
+    if (wantSign) out.line('Commit signed (simulated — no cryptography is performed here; the signature proves the key was configured).');
     if (!merging) {
       const stat = statBetween(repo, parentTree, tree);
       out.line(summaryLine(stat));

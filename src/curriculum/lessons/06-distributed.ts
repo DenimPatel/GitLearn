@@ -33,6 +33,14 @@ clone. We call it "origin" purely by convention.`,
         hints: ['`git remote -v`'],
         check: c.ranCommand(/git remote/),
       },
+      {
+        id: 'bare',
+        goal: 'Clone the same repository bare — objects and refs, no working tree.',
+        detail: 'A bare clone is what servers run: it has HEAD and refs, but no checkout and no index. That is the whole job of origin.',
+        suggested: ['git clone --bare https://github.com/you/project.git'],
+        hints: ['`git clone --bare <url>` replaces your world with the bare copy.'],
+        check: c.all(c.ranCommand(/clone --bare/), c.not(c.fileExists('README.md')), c.branchExists('main')),
+      },
     ],
   },
   {
@@ -62,6 +70,13 @@ push to whichever you like.`,
         suggested: ['git remote -v'],
         hints: ['`git remote -v`'],
         check: c.ranCommand(/git remote -v/),
+      },
+      {
+        id: 'rename-check',
+        goal: 'Confirm the stored URL one more time with get-url.',
+        suggested: ['git remote get-url origin'],
+        hints: ['`git remote get-url origin` prints the URL you stored.'],
+        check: c.ranCommand(/remote get-url/),
       },
     ],
   },
@@ -301,5 +316,36 @@ are getting and why.`,
         check: c.pushed('main'),
       },
     ],
+  },
+  {
+    id: 'fetch-refspec',
+    module: 'distributed',
+    title: 'Fetch refspecs and `--prune`',
+    idea: '`fetch origin src:dst` writes a local branch of your choosing; `--prune` deletes tracking refs the server deleted.',
+    intro: `A refspec is \`<src>:<dst>\`. Plain \`git fetch\` uses the default refspec
+(remote branches → remote-tracking refs, touching none of your branches).
+\`git fetch origin add-login:review\` additionally deposits the remote's
+\`feature\` into a local branch named \`review\` — the classic "check out
+their work in progress without disturbing mine".
+
+When branches are deleted on the server, your \`origin/*\` tracking refs
+linger. \`git fetch --prune\` removes exactly those stale pointers.`,
+    scenario: 'feature-pushed',
+    concepts: ['fetch', 'remote-tracking-ref', 'upstream', 'branch'],
+    steps: [
+      { id: 'refspec', goal: 'Fetch origin/add-login into a local `review` branch.',
+        suggested: ['git fetch origin add-login:review'],
+        hints: ['`git fetch origin add-login:review`.'],
+        check: c.branchExists('review') },
+      { id: 'switch', goal: 'Switch to the fetched copy.',
+        suggested: ['git switch review'],
+        hints: ['`git switch review` — their feature work, locally.'],
+        check: c.all(c.onBranch('review'), c.fileInHead('login.js')) },
+      { id: 'prune', goal: 'Delete the remote branch, then prune stale tracking refs.',
+        suggested: ['git push origin :add-login', 'git fetch --prune'],
+        hints: ['`git push origin :add-login` deletes it remotely; `git fetch --prune` cleans your pointers.'],
+        check: c.remoteTrackingMissing('add-login') },
+    ],
+    outro: 'Refspecs make fetch a general-purposeCherry-pick of remote state; prune keeps your picture of the server honest.',
   },
 ];

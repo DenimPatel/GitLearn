@@ -8,7 +8,7 @@ commit graph and the remote — all on screen at once.
 
 ## What it teaches
 
-76 lessons across 12 modules, sequenced by mental model rather than by command.
+87 lessons across 12 modules, sequenced by mental model rather than by command.
 Each command is introduced as the answer to a question you already feel, and the
 whole curriculum is organised around five ideas:
 

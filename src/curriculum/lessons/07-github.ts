@@ -85,6 +85,16 @@ website.`,
         check: c.ranCommand(/gh pr list/),
       },
     ],
+    prediction: {
+      question: 'A PR is open. You push two more commits to add-login. What does the PR show now?',
+      options: [
+        'The original commits only — a PR is a snapshot',
+        'The diff between the branches as raw patches',
+        'The new commits too — a PR points at the branch, not at fixed commits',
+      ],
+      answerIndex: 2,
+      explanation: 'That is the entire review workflow: the PR follows the branch. Reviewers see your fixes without anyone opening a new PR, and the conversation stays attached to the same thread.',
+    },
   },
   {
     id: 'updating-a-pr',
@@ -163,6 +173,12 @@ There are three ways a PR can land, and they produce different histories:
         suggested: ['gh pr merge'],
         hints: ['`gh pr merge`'],
         check: c.prMerged(),
+        pitfalls: [
+          {
+            when: c.prOpen(),
+            message: 'Pause: this PR is still open — nothing has reviewed it yet in this simulator, so go ahead here. On a real project, merging before review (and before checks pass) is the one step you cannot quietly take back for your reviewers.',
+          },
+        ],
       },
       {
         id: 'observe',

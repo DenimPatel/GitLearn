@@ -370,6 +370,44 @@ export const SCENARIOS: Scenario[] = [
       'git commit -am "Update docs"',
     ),
   },
+  {
+    id: 'tagged-history',
+    description: 'v1.0 annotated at the first commit, v1.1 lightweight at the second, one commit since.',
+    script: local(
+      'git init',
+      'echo "version 1.0" > app.js',
+      'git add app.js',
+      'git commit -m "Release 1.0"',
+      'git tag -a v1.0 -m "Release 1.0"',
+      'echo "version 1.1" > app.js',
+      'git commit -am "Release 1.1"',
+      'git tag v1.1',
+      'echo "unreleased work" > app.js',
+      'git commit -am "Start the next release"',
+    ),
+  },
+  {
+    id: 'onto-base',
+    description: 'topic has two commits off an old base; main has since moved on.',
+    script: local(
+      'git init',
+      'echo "root" > a.txt',
+      'git add a.txt',
+      'git commit -m "Root"',
+      'git switch -c topic',
+      'echo "topic one" > t1.txt',
+      'git add t1.txt',
+      'git commit -m "Topic one"',
+      'echo "topic two" > t2.txt',
+      'git add t2.txt',
+      'git commit -m "Topic two"',
+      'git switch main',
+      'echo "main advancement" > m2.txt',
+      'git add m2.txt',
+      'git commit -m "Main advances"',
+      'git switch topic',
+    ),
+  }
 ];
 
 export const SCENARIOS_BY_ID: Record<string, Scenario> =

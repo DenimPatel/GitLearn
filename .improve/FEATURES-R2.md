@@ -68,26 +68,26 @@ Baseline: ce45d02, 249 tests. Status flips to DONE as each lands; verification =
 - IMP-124 Terminal multiline paste executes lines sequentially. — DONE
 
 ## Content (IMP-125..144)
-- IMP-125 Lesson: reading patches (log -p / show).
-- IMP-126 Lesson: git describe & version naming.
-- IMP-127 Lesson: fsck & unreachable objects (practised).
-- IMP-128 Lesson: rebase --onto.
-- IMP-129 Lesson: unstage one path (reset path).
-- IMP-130 Lesson: fetch refspecs & prune.
-- IMP-131 Lesson: merge --no-ff vs --ff-only strategies.
-- IMP-132 Lesson: HEAD & symbolic-ref anatomy / detached rescue.
-- IMP-133 Lesson: plumbing tour 2 (update-ref, write-tree, rev-list, merge-base).
-- IMP-134 Bisect lesson: explicit start revs + skip steps.
-- IMP-135 Lesson: stash push -m/-u/--keep-index.
-- IMP-136 Blame lesson: -L range steps.
-- IMP-137 Detail pass: detail text for 10 thin steps (snapshots/undo core).
-- IMP-138 Enrich four 2-step lessons with a third step each.
-- IMP-139 Predictions for two later-module lessons (github/teamwork).
-- IMP-140 Pitfalls: push --force, merge-before-review, amend-pushed (3 steps).
-- IMP-141 New scenario `tagged-history` used by describe lesson (+ determinism).
-- IMP-142 Lesson: comparing ranges (diff HEAD, A..B, log ranges).
-- IMP-143 Signing lesson: practise config signingkey + commit -S honest field step.
-- IMP-144 Clone lesson: --bare step (bare remote concept practised).
+- IMP-125 Lesson: reading patches (log -p / show). — DONE
+- IMP-126 Lesson: git describe & version naming. — DONE
+- IMP-127 Lesson: fsck & unreachable objects (practised). — DONE
+- IMP-128 Lesson: rebase --onto. — DONE
+- IMP-129 Lesson: unstage one path (reset path). — DONE
+- IMP-130 Lesson: fetch refspecs & prune. — DONE
+- IMP-131 Lesson: merge --no-ff vs --ff-only strategies. — DONE
+- IMP-132 Lesson: HEAD & symbolic-ref anatomy / detached rescue. — DONE
+- IMP-133 Lesson: plumbing tour 2 (update-ref, write-tree, rev-list, merge-base). — DONE
+- IMP-134 Bisect lesson: explicit start revs + skip steps. — DONE
+- IMP-135 Lesson: stash push -m/-u/--keep-index. — DONE
+- IMP-136 Blame lesson: -L range steps. — DONE
+- IMP-137 Detail pass: detail text for 10 thin steps (snapshots/undo core). — DONE
+- IMP-138 Enrich four 2-step lessons with a third step each. — DONE
+- IMP-139 Predictions for two later-module lessons (github/teamwork). — DONE
+- IMP-140 Pitfalls: push --force, merge-before-review, amend-pushed (3 steps). — DONE
+- IMP-141 New scenario `tagged-history` used by describe lesson (+ determinism). — DONE
+- IMP-142 Lesson: comparing ranges (diff HEAD, A..B, log ranges). — DONE
+- IMP-143 Signing lesson: practise config signingkey + commit -S honest field step. — DONE
+- IMP-144 Clone lesson: --bare step (bare remote concept practised). — DONE
 
 ## Quality/perf/tooling/docs (IMP-145..162)
 - IMP-145 flattenTree WeakMap memoization.

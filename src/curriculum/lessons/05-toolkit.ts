@@ -343,5 +343,42 @@ you can compose deliberately, one hunk at a time.`,
       },
     ],
     outro: 'Hunk by hunk, the index becomes exactly the commit you meant to write — nothing more sneaks in.',
-  }
+  },
+  {
+    id: 'plumbing-tour-2',
+    module: 'toolkit',
+    title: 'Plumbing tour, part 2: the commands under the commands',
+    idea: '`write-tree`, `rev-list`, `merge-base`, `update-ref` — the verbs every porcelain is built from.',
+    intro: `Porcelain commands are friendly (status, commit, merge). Plumbing is
+what they call underneath: small, composable, exact-output commands meant
+for scripts.
+
+Four worth knowing by name:
+
+- \`git write-tree\` — turn the index into a tree object (what commit does).
+- \`git rev-list --count\` — count commits in a range.
+- \`git merge-base a b\` — print the best common ancestor.
+- \`git update-ref\` — move a ref directly, with an optional old-value guard.`,
+    scenario: 'one-commit',
+    concepts: ['object-database', 'tree', 'ref', 'merge-base', 'history'],
+    steps: [
+      { id: 'write-tree', goal: 'Write the index as a tree.',
+        suggested: ['git write-tree'],
+        hints: ['`git write-tree` prints the tree id.'],
+        check: c.ranCommand(/^git write-tree/) },
+      { id: 'rev-list', goal: 'Count commits reachable from HEAD.',
+        suggested: ['git rev-list --count HEAD'],
+        hints: ['`git rev-list --count HEAD`.'],
+        check: c.ranCommand(/rev-list --count/) },
+      { id: 'merge-base', goal: 'Ask for the merge base of HEAD with itself.',
+        suggested: ['git merge-base HEAD HEAD'],
+        hints: ['`git merge-base HEAD HEAD` prints HEAD.'],
+        check: c.ranCommand(/merge-base/) },
+      { id: 'update-ref', goal: 'Create a `copy` pointer with update-ref, then count objects.',
+        suggested: ['git update-ref refs/heads/copy HEAD', 'git count-objects -v'],
+        hints: ['`git update-ref refs/heads/copy HEAD`, then `git count-objects -v`.'],
+        check: c.all(c.branchExists('copy'), c.ranCommand(/count-objects/)) },
+    ],
+    outro: 'When a porcelain surprises you, drop to plumbing and watch the objects and refs move directly.',
+  },
 ];

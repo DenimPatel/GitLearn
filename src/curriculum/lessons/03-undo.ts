@@ -21,6 +21,7 @@ Git says as much in \`git status\`, which offers this command by name under
       {
         id: 'break',
         goal: 'Make a mess of app.js.',
+        detail: 'Breaking things on purpose is the point here — every undo below is practiced on a change you made yourself.',
         suggested: ['echo "this was a mistake" > app.js'],
         hints: ['Overwrite it: `echo "this was a mistake" > app.js`'],
         check: c.fileContains('app.js', 'mistake'),
@@ -68,6 +69,13 @@ the edit and only un-stages it.`,
         hints: ['`git restore --staged app.js`'],
         check: c.all(c.fileContains('app.js', '42'), c.not(c.isClean())),
       },
+      {
+        id: 'commit-it',
+        goal: 'Now stage it again and commit — the edit survived unstaging.',
+        suggested: ['git add app.js', 'git commit -m "Update app.js to 42"'],
+        hints: ['`git add app.js`, then commit. Nothing was lost by unstaging.'],
+        check: c.headFileContains('app.js', '42'),
+      },
     ],
     prediction: {
       question: 'After `git restore --staged app.js`, what happened to your edit?',
@@ -101,6 +109,7 @@ That's the first sighting of a rule that runs through the rest of this module:
       {
         id: 'note-id',
         goal: 'Note the current commit id with `git log --oneline`.',
+        detail: 'Even a 7-character prefix is a full revision name as long as it matches one object.',
         suggested: ['git log --oneline'],
         hints: ['`git log --oneline` — remember the top line.'],
         check: c.ranCommand(/git log/),
@@ -114,6 +123,12 @@ That's the first sighting of a rule that runs through the rest of this module:
           'Use `git commit --amend -m "new message"`.',
         ],
         check: c.all(c.commitCount(3), c.ranCommand(/git commit --amend/)),
+        pitfalls: [
+          {
+            when: c.commitCount(3),
+            message: 'Amending rewrites this commit with a new id. If HEAD were already pushed, everyone else’s clone would now diverge from yours — that is when amend needs a careful --force-with-lease, or better, a new commit instead.',
+          },
+        ],
       },
       {
         id: 'reflog',
@@ -362,6 +377,7 @@ remove, and removes nothing.`,
       {
         id: 'dry-run',
         goal: 'Preview what clean would delete.',
+        detail: "Clean's preview is the safe habit: read the list before you add -f to it.",
         suggested: ['git clean -n'],
         hints: ['`git clean -n` removes nothing.'],
         check: c.ranCommand(/^git clean -n/),
@@ -437,11 +453,73 @@ your own branch and nobody else is on it).`,
       {
         id: 'amend-message',
         goal: 'Now fix the message too, in one more amend.',
+        detail: 'Same parent, same tree, new message — and therefore a new id. The old commit remains in the reflog.',
         suggested: ['git commit --amend -m "Initial commit (with extra line)"'],
         hints: ['`git commit --amend -m "Initial commit (with extra line)"`'],
         check: c.all(c.commitCount(1), c.headMessageMatches(/extra line/)),
       },
     ],
     outro: 'Amend is a pre-push tool: stage the forgotten change, amend, and the history nobody has seen yet simply looks like it was always that way.',
-  }
+  },
+  {
+    id: 'reset-path',
+    module: 'undo',
+    title: 'Unstaging one path: `reset <rev> -- <path>`',
+    idea: 'A full reset unstages everything. With a pathspec, only the named path leaves the index.',
+    intro: `\`git reset HEAD -- a.txt\` copies HEAD's version of *one path* back into the
+index — the precise version of \`git restore --staged\`, and the form that
+also lets you unstage from an older revision.
+
+The mistake it prevents: \`git reset\` (mixed) quietly unstages *every* file,
+including ones you staged carefully ten minutes ago. When only one file is
+wrong in the index, reset one path.`,
+    scenario: 'one-commit',
+    concepts: ['index', 'staging', 'reset-modes', 'undo'],
+    steps: [
+      { id: 'stage-two', goal: 'Create a.txt and b.txt and stage both.',
+        suggested: ['echo "a2" > a.txt', 'echo "b2" > b.txt', 'git add a.txt b.txt'],
+        hints: ['Create both files and `git add` them.'],
+        check: c.stagedCount(2) },
+      { id: 'unstage-one', goal: 'Unstage only a.txt with a path reset.',
+        suggested: ['git reset HEAD -- a.txt'],
+        hints: ['`git reset HEAD -- a.txt` — b.txt stays staged.'],
+        check: c.stagedCount(1) },
+      { id: 'commit', goal: 'Restage a.txt and commit both files.',
+        suggested: ['git add a.txt', 'git commit -m "Add a and b"'],
+        hints: ['`git add a.txt`, then commit.'],
+        check: c.all(c.headFileContains('a.txt', 'a2'), c.headFileContains('b.txt', 'b2')) },
+    ],
+    outro: 'Pathspec reset is surgical unstaging — the index equivalent of operating on one file at a time.',
+  },
+  {
+    id: 'stash-push-options',
+    module: 'undo',
+    title: 'Stash, properly: `-m`, `-u`, and `--keep-index`',
+    idea: 'Name your stashes, include the untracked mess, or keep the staged half while parking the rest.',
+    intro: `\`git stash\` has three flags that cover nearly every real use:
+
+- \`-m "message"\` — name the entry, so future-you knows what it is.
+- \`-u\` — include **untracked** files; without it, the scratch file that
+  motivated the stash stays behind and confuses the context switch.
+- \`--keep-index\` — park the *unstaged* edits but leave staged work staged:
+  your common case when the committed half is ready and the rest is not.`,
+    scenario: 'one-commit',
+    concepts: ['stash', 'index', 'three-trees'],
+    steps: [
+      { id: 'named', goal: 'Stash a README edit with a message.',
+        suggested: ['echo "wip" >> README.md', 'git stash push -m "wip on readme"'],
+        hints: ['Edit, then `git stash push -m "wip on readme"`.'],
+        check: c.all(c.stashCount(1), c.fileLacks('README.md', 'wip')) },
+      { id: 'untracked', goal: 'Stash including the untracked scratch file.',
+        suggested: ['echo "scratch" > scratch.txt', 'git stash push -u -m "with scratch"'],
+        hints: ['`git stash push -u -m "with scratch"` takes scratch.txt too.'],
+        check: c.all(c.stashCount(2), c.fileAbsent('scratch.txt')) },
+      { id: 'keep-index', goal: 'Stage one file, dirty another, and stash with `--keep-index`.',
+        detail: 'The staged file stays staged; the unstaged README edit is parked.',
+        suggested: ['echo "keep me" > staged.txt', 'git add staged.txt', 'echo "unstaged edit" >> README.md', 'git stash push --keep-index -m "keep staged"'],
+        hints: ['Stage staged.txt, dirty README, then `git stash push --keep-index`.'],
+        check: c.all(c.stashCount(3), c.fileExists('staged.txt'), c.fileLacks('README.md', 'unstaged edit')) },
+    ],
+    outro: 'A named, inclusive stash you can --keep-index is a context switch you can trust.',
+  },
 ];

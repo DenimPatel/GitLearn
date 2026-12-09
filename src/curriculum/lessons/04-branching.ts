@@ -142,6 +142,13 @@ start something new, so you branch off main and work there. The old spelling was
         hints: ['Edit README.md, then `git commit -am "Fix typo in README"`.'],
         check: c.branchesDiverged('fix-typo', 'main'),
       },
+      {
+        id: 'list',
+        goal: 'List your branches, back on main.',
+        suggested: ['git switch main', 'git branch'],
+        hints: ['`git switch main`, then `git branch` — note the asterisk.'],
+        check: c.all(c.onBranch('main'), c.ranCommand(/git branch/)),
+      },
     ],
   },
   {
@@ -629,5 +636,109 @@ it once here.`,
       },
     ],
     outro: 'Abort or continue: a conflict is a question Git is asking you, and either answer is safe. The sequencer pattern repeats for cherry-pick, revert and rebase.',
-  }
+  },
+  {
+    id: 'rebase-onto',
+    module: 'branching',
+    title: 'Rebasing onto a different base: `--onto`',
+    idea: 'Move a slice of commits to a new home — replay `upstream..branch` onto anything.',
+    intro: `\`git rebase main\` assumes your branch forked from main. When it didn't —
+when you built work on top of the wrong base — \`--onto\` separates the three
+roles: replay \`<upstream>..<branch>\` onto \`<newbase>\`.
+
+Here \`topic\` forked from the root and grew two commits while \`main\` gained
+one of its own. \`git rebase --onto main main topic\` takes exactly topic's two
+commits (everything after the old shared base) and replays them on top of
+main's new tip. (\`--root\` is the same idea for replaying a branch's very
+first commit too.)`,
+    scenario: 'onto-base',
+    concepts: ['rebase', 'linear-history', 'merge-base'],
+    steps: [
+      { id: 'onto', goal: 'Replay topic’s two commits onto main.',
+        suggested: ['git rebase --onto main main topic'],
+        hints: ['`git rebase --onto main main topic` — newbase, upstream, branch.'],
+        check: c.all(c.onBranch('topic'), c.fileExists('t1.txt'), c.fileExists('m2.txt')) },
+      { id: 'look', goal: 'Look at the rebased, linear history.',
+        suggested: ['git log --oneline --graph'],
+        hints: ['`git log --oneline --graph` — one straight line now.'],
+        check: c.linearSince('topic') },
+      { id: 'backup', goal: 'Mark the pre-rebase topic tip for comparison... actually just confirm the old base is gone.',
+        detail: 'The two topic commits have new ids; their content is identical.',
+        suggested: ['git log --oneline main..topic'],
+        hints: ['`git log --oneline main..topic` lists exactly the replayed commits.'],
+        check: c.ranCommand(/main\.\.topic/) },
+    ],
+    outro: '--onto is how you rescue work built on the wrong foundation: keep the commits, change the ground under them.',
+  },
+  {
+    id: 'merge-no-ff',
+    module: 'branching',
+    title: 'Merging with `--no-ff` (and checking with `--ff-only`)',
+    idea: 'A fast-forward erases the fact a branch ever existed. `--no-ff` keeps the junction; `--ff-only` refuses when it cannot be clean.',
+    intro: `When a branch is strictly ahead, \`git merge\` fast-forwards: the label
+slides and history looks like the work happened directly on main.
+
+\`--no-ff\` forces a merge commit anyway, preserving "these commits arrived
+together, from \`feature\`". \`--ff-only\` is the opposite discipline: merge
+only if a fast-forward is possible, otherwise refuse. Teams pick one and
+configure it — the history shape is a policy decision, not an accident.`,
+    scenario: 'two-branches',
+    concepts: ['merge', 'fast-forward', 'linear-history'],
+    steps: [
+      { id: 'prep', goal: 'Put one commit on feature and return to main.',
+        suggested: ['git switch feature', 'echo "feature work" > feature.txt', 'git add feature.txt', 'git commit -m "Feature work"', 'git switch main'],
+        hints: ['Commit on feature, then switch back to main.'],
+        check: c.onBranch('main') },
+      { id: 'no-ff', goal: 'Merge feature with `--no-ff`, even though it could fast-forward.',
+        suggested: ['git merge --no-ff feature -m "Merge feature (keep the junction)"'],
+        hints: ['`git merge --no-ff feature -m "..."`.'],
+        check: c.headIsMerge() },
+      { id: 'look', goal: 'See the junction in the graph.',
+        suggested: ['git log --oneline --graph'],
+        hints: ['`git log --oneline --graph` shows the diamond.'],
+        check: c.ranCommand(/log.*--graph/) },
+      { id: 'ff-only', goal: 'Undo the merge, then merge with `--ff-only` instead.',
+        detail: 'HEAD^ returns to pre-merge main; feature is again a clean fast-forward.',
+        suggested: ['git reset --hard HEAD^', 'git merge --ff-only feature'],
+        hints: ['`git reset --hard HEAD^`, then `git merge --ff-only feature`.'],
+        check: c.all(c.not(c.headIsMerge()), c.fileInHead('feature.txt')) },
+    ],
+    outro: 'Same commits, two merging policies — the graph records which one your team chose.',
+  },
+  {
+    id: 'head-anatomy',
+    module: 'branching',
+    title: 'HEAD anatomy: symbolic refs and detached rescue',
+    idea: 'HEAD is usually a symbolic ref to a branch. `symbolic-ref` shows (and moves) that pointer; the reflog rescues detached work.',
+    intro: `\`.git/HEAD\` normally contains a *symbolic* reference like
+\`ref: refs/heads/main\` — "whoever main is right now". Checking out a commit
+makes it a direct oid instead: detached HEAD.
+
+\`git symbolic-ref HEAD\` reads (and, with a second argument, rewrites) that
+pointer. \`git symbolic-ref HEAD refs/heads/feature\` moves HEAD without
+touching a single file. And when detached commits risk being forgotten,
+\`HEAD@{1}\` in the reflog is where they live.`,
+    scenario: 'small-history',
+    concepts: ['ref', 'detached-head', 'reflog', 'recovery'],
+    steps: [
+      { id: 'read', goal: 'Read HEAD’s symbolic target.',
+        suggested: ['git symbolic-ref HEAD'],
+        hints: ['`git symbolic-ref HEAD` prints the ref it points at.'],
+        check: c.ranCommand(/^git symbolic-ref HEAD/) },
+      { id: 'short', goal: 'Read it in short form.',
+        suggested: ['git symbolic-ref --short HEAD'],
+        hints: ['`--short` trims refs/heads/.'],
+        check: c.ranCommand(/symbolic-ref --short/) },
+      { id: 'detach', goal: 'Detach HEAD one commit back.',
+        suggested: ['git checkout HEAD~1'],
+        hints: ['`git checkout HEAD~1` detaches at an older commit.'],
+        check: c.detached() },
+      { id: 'rescue', goal: 'Commit detached work, return to main, and rescue it onto a branch.',
+        detail: 'After switching back, `HEAD@{1}` is the detached tip — branch it before gc ever gets ideas.',
+        suggested: ['echo "experiment" > exp.txt', 'git add exp.txt', 'git commit -m "Detached experiment"', 'git switch main', 'git branch rescued HEAD@{1}'],
+        hints: ['Commit, `git switch main`, then `git branch rescued HEAD@{1}`.'],
+        check: c.all(c.onBranch('main'), c.branchExists('rescued')) },
+    ],
+    outro: 'Branches are movable labels; HEAD is the label you are wearing. symbolic-ref and the reflog between them explain every “where am I?” moment.',
+  },
 ];
