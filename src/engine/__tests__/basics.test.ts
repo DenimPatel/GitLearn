@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { exec, graph, oneCommit, run } from './helpers';
 import { emptyWorld } from '../world';
 import { headOid } from '../refs';
+import { readCommit } from '../objects';
 import { indexFlat, unmergedPaths } from '../gitIndex';
 import { status } from '../status';
 
@@ -431,5 +432,51 @@ describe('dead spec-only flags (IMP-167)', () => {
     const shown = exec(r.world, 'git show HEAD');
     expect(shown.exitCode).toBe(0);
     expect(shown.stdout.join('\n')).not.toContain('gpgsig');
+  });
+});
+
+describe('author/committer timestamps (IMP-203)', () => {
+  const sigTs = (line: string) => Number(/> (\d+) \+0000$/.exec(line)?.[1]);
+
+  it('a fresh commit carries one timestamp for author and committer', () => {
+    const w = oneCommit();
+    const c = readCommit(w.local, headOid(w.local)!);
+    expect(c.committer.timestamp).toBe(c.author.timestamp);
+
+    // The serialised object `git cat-file -p` prints agrees, line for line.
+    const shown = exec(w, 'git cat-file -p HEAD').stdout.join('\n');
+    const authorLine = shown.split('\n').find((l) => l.startsWith('author '))!;
+    const committerLine = shown.split('\n').find((l) => l.startsWith('committer '))!;
+    expect(sigTs(authorLine)).toBe(c.author.timestamp);
+    expect(sigTs(committerLine)).toBe(c.author.timestamp);
+  });
+
+  it('successive commits still advance monotonically, each internally equal', () => {
+    let w = oneCommit();
+    const first = readCommit(w.local, headOid(w.local)!);
+    w = run(['echo "v2" > README.md', 'git add README.md', 'git commit -m "second"'], w);
+    const second = readCommit(w.local, headOid(w.local)!);
+    expect(second.author.timestamp).toBe(second.committer.timestamp);
+    expect(second.author.timestamp).toBeGreaterThan(first.author.timestamp);
+    expect(second.committer.timestamp).toBeGreaterThan(first.committer.timestamp);
+  });
+
+  it('merge and revert commits also share one author/committer timestamp', () => {
+    let w = run([
+      'git init',
+      'echo "base" > README.md', 'git add README.md', 'git commit -m "base"',
+      'git switch -c feature',
+      'echo "feature" > feature.txt', 'git add feature.txt', 'git commit -m "feature change"',
+      'git switch main',
+      'echo "main" > main.txt', 'git add main.txt', 'git commit -m "main change"',
+      'git merge --no-ff feature',
+    ]);
+    const merge = readCommit(w.local, headOid(w.local)!);
+    expect(merge.parents).toHaveLength(2);
+    expect(merge.committer.timestamp).toBe(merge.author.timestamp);
+
+    w = run(['git revert -m 1 HEAD --no-edit'], w);
+    const revert = readCommit(w.local, headOid(w.local)!);
+    expect(revert.committer.timestamp).toBe(revert.author.timestamp);
   });
 });

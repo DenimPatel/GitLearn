@@ -219,9 +219,10 @@ function finishRevert(
   const message = messageOverride ?? (repo.operation.kind === 'revert' ? repo.operation.message : 'Revert');
   const head = headOid(repo);
   const tree = writeTreeFromIndex(repo);
+  const who = signature(repo); // IMP-203: one tick for author and committer.
   const oid = writeObject(repo, {
     type: 'commit', tree, parents: head ? [head] : [],
-    author: signature(repo), committer: signature(repo), message,
+    author: who, committer: who, message,
   });
   updateRef(repo, HEAD, oid, `revert: ${firstLine(message)}`);
   repo.operation = { kind: 'none' };
@@ -371,9 +372,10 @@ const stash: CommandSpec = {
       const branch = headLabel(repo);
       const message = (args.flags.message as string[] | undefined)?.[0]
         ?? `WIP on ${branch}: ${short(head)} ${firstLine(readCommit(repo, head).message)}`;
+      const who = signature(repo); // IMP-203: one tick for author and committer.
       const oid = writeObject(repo, {
         type: 'commit', tree, parents: [head],
-        author: signature(repo), committer: signature(repo), message,
+        author: who, committer: who, message,
       });
       repo.stash.unshift(carriedUntracked.length ? { oid, message, untracked: carriedUntracked } : { oid, message });
       const keepIndex = args.flags['keep-index'] !== undefined;

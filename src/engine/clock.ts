@@ -11,6 +11,10 @@ export function tick(repo: Repository): number {
   return repo.clock;
 }
 
+/** One identity at a freshly ticked time. Every call advances the clock, so a
+ *  commit whose author and committer should carry the same stamp (IMP-203)
+ *  must capture ONE signature and reuse it for both fields — two calls stamp
+ *  the committer one CLOCK_STEP later than the author. */
 export function signature(repo: Repository): Signature {
   return {
     name: repo.config['user.name'] || 'You',

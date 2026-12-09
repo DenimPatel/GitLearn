@@ -134,9 +134,10 @@ const merge: CommandSpec = {
       const op = repo.operation;
       const headNow = requireHead(repo);
       const tree = writeTreeFromIndex(repo);
+      const who = signature(repo); // IMP-203: one tick for author and committer.
       const oid = writeObject(repo, {
         type: 'commit', tree, parents: [headNow, op.theirs],
-        author: signature(repo), committer: signature(repo), message: op.message,
+        author: who, committer: who, message: op.message,
       });
       updateRef(repo, HEAD, oid, 'merge (continue)');
       repo.operation = { kind: 'none' };
@@ -229,9 +230,10 @@ const merge: CommandSpec = {
     }
 
     const tree = writeFlatTree(repo, result.merged);
+    const who = signature(repo); // IMP-203: one tick for author and committer.
     const oid = writeObject(repo, {
       type: 'commit', tree, parents: [ours, theirs],
-      author: signature(repo), committer: signature(repo), message,
+      author: who, committer: who, message,
     });
     updateRef(repo, HEAD, oid, `merge ${name}`);
     out.line(`Merge made by the 'ort' strategy.`);

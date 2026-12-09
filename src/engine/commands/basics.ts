@@ -289,9 +289,13 @@ const commit: CommandSpec = {
     if (fixupTarget) message = `fixup! ${firstLine(readCommit(repo, revParse(repo, fixupTarget)).message)}`;
     if (!message) throw E.emptyCommitMessage();
 
+    // IMP-203: a fresh commit captures one tick shared by author and committer.
+    // An amend keeps the original author, exactly as rebase/cherry-pick keep
+    // theirs, so only its committer is newly stamped.
     const author = amend ? readCommit(repo, head!).author : signature(repo);
     const oid = writeObject(repo, {
-      type: 'commit', tree, parents, author, committer: signature(repo), message,
+      type: 'commit', tree, parents, author,
+      committer: amend ? signature(repo) : author, message,
     });
 
     updateRef(repo, HEAD, oid, `commit${amend ? ' (amend)' : merging ? ' (merge)' : ''}: ${firstLine(message)}`);

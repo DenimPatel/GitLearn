@@ -495,9 +495,10 @@ const pull: CommandSpec = {
       return;
     }
     const tree = writeFlatTree(repo, result.merged);
+    const who = signature(repo); // IMP-203: one tick for author and committer.
     const oid = writeObject(repo, {
       type: 'commit', tree, parents: [localTip, remoteTip],
-      author: signature(repo), committer: signature(repo), message,
+      author: who, committer: who, message,
     });
     updateRef(repo, HEAD, oid, `pull: Merge made by the 'ort' strategy.`);
     out.line(`Merge made by the 'ort' strategy.`);

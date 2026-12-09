@@ -130,9 +130,10 @@ const gh: CommandSpec = {
         const message = squash
           ? `${target.title} (#${target.id})`
           : `Merge pull request #${target.id} from ${target.sourceBranch}\n\n${target.title}`;
+        const who = signature(origin); // IMP-203: one tick for author and committer.
         oid = writeObject(origin, {
           type: 'commit', tree, parents,
-          author: signature(origin), committer: signature(origin), message,
+          author: who, committer: who, message,
         });
       }
       origin.refs[branchRef(target.targetBranch)] = { kind: 'direct', target: oid };
@@ -224,9 +225,10 @@ const teammate: CommandSpec = {
     if (tip) Object.assign(flat, flattenTree(origin, treeOfCommit(origin, tip)));
     flat[file] = writeObject(origin, { type: 'blob', content: content + '\n' });
     const tree = writeFlatTree(origin, flat);
+    const who = teammateSig(origin); // IMP-203: one tick for author and committer.
     const oid = writeObject(origin, {
       type: 'commit', tree, parents: tip ? [tip] : [],
-      author: teammateSig(origin), committer: teammateSig(origin), message,
+      author: who, committer: who, message,
     });
     origin.refs[ref] = { kind: 'direct', target: oid };
     out.line(`A teammate pushed ${short(oid)} to origin/${branch}: ${message}`);
