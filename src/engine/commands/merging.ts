@@ -6,8 +6,8 @@ import { revParse, resolveRefName } from '../revparse';
 import { isAncestor, mergeBase } from '../merge/mergeBase';
 import { mergeTrees, type TreeMergeResult } from '../merge/mergeTrees';
 import { checkoutTree, hardResetTo, writeFile } from '../worktree';
-import { indexFromFlat, indexSetStage } from '../gitIndex';
-import { writeFlatTree, writeTreeFromIndex } from '../trees';
+import { indexFromFlat, indexSet, indexSetStage } from '../gitIndex';
+import { flatTreeOfCommit, writeFlatTree, writeTreeFromIndex } from '../trees';
 import { hasUnmerged } from '../gitIndex';
 import { signature } from '../clock';
 import { requireHead } from './branching';
@@ -30,6 +30,42 @@ export function applyMergeResult(repo: Repository, result: TreeMergeResult): voi
   repo.index = indexFromFlat(result.merged);
   for (const [path, oid] of Object.entries(result.merged)) {
     writeFile(repo, path, readBlob(repo, oid).content);
+  }
+  for (const c of result.conflicts) {
+    writeFile(repo, c.path, c.content);
+    repo.index.entries = repo.index.entries.filter((e) => e.path !== c.path);
+    if (c.base) indexSetStage(repo.index, c.path, c.base, 1);
+    if (c.ours) indexSetStage(repo.index, c.path, c.ours, 2);
+    if (c.theirs) indexSetStage(repo.index, c.path, c.theirs, 3);
+  }
+}
+
+/** IMP-081: a squash overlays the incoming change on the CURRENT index,
+ *  preserving staged work that has nothing to do with the squash. The old
+ *  code replaced the whole index with the merged tree, silently discarding
+ *  whatever the learner had already staged. */
+function applySquashResult(repo: Repository, result: import('../merge/mergeTrees').TreeMergeResult): void {
+  // The merge was computed against HEAD's tree — changes relative to THAT
+  // tree are what get overlaid on the current index. (Using the index as
+  // "ours" here would treat previously staged files as deletions.)
+  const oursFlat = flatTreeOfCommit(repo, headOid(repo));
+  const conflictPaths = new Set(result.conflicts.map((c) => c.path));
+  const touched = new Set<string>();
+  for (const p of new Set([...Object.keys(oursFlat), ...Object.keys(result.merged)])) {
+    if (oursFlat[p] !== result.merged[p]) touched.add(p);
+  }
+  for (const p of conflictPaths) touched.add(p);
+
+  for (const p of touched) {
+    if (conflictPaths.has(p)) continue;
+    if (p in result.merged) {
+      writeFile(repo, p, readBlob(repo, result.merged[p]).content);
+      repo.index.entries = repo.index.entries.filter((e) => e.path !== p);
+      indexSet(repo.index, p, result.merged[p]);
+    } else {
+      delete repo.worktree.files[p];
+      repo.index.entries = repo.index.entries.filter((e) => e.path !== p);
+    }
   }
   for (const c of result.conflicts) {
     writeFile(repo, c.path, c.content);
@@ -65,6 +101,8 @@ const merge: CommandSpec = {
     { long: 'continue', arg: 'none' },
     { long: 'message', short: 'm', arg: 'required' },
     { long: 'squash', arg: 'none' },
+    { long: 'strategy-option', short: 'X', arg: 'required' },
+    { long: 'edit', short: 'e', arg: 'none' },
   ],
   concepts: ['merge', 'merge-base', 'fast-forward', 'three-way-merge', 'conflict-resolution'],
   handler: ({ world, args, out }) => {
@@ -122,12 +160,38 @@ const merge: CommandSpec = {
       throw E.ffOnlyImpossible();
     }
 
+    // IMP-078: extra heads used to be silently ignored (eaten as flags).
+    // Real git's octopus merge needs every head to merge cleanly at once;
+    // refuse honestly and teach the sequential equivalent.
+    if (args.positionals.length > 1) {
+      throw E.shell(`error: octopus merges of ${args.positionals.length} heads are not supported here. Merge them one at a time: ${args.positionals.map((x) => `git merge ${x}`).join(' && ')}`);
+    }
+    const strategyOption = (args.flags['strategy-option'] as string[] | undefined)?.[0];
+    if (strategyOption && strategyOption !== 'ours' && strategyOption !== 'theirs') {
+      throw E.shell(`error: unknown merge conflict strategy option: ${strategyOption} (try ours or theirs)`);
+    }
+
     const base = mergeBase(repo, ours, theirs);
     const oursLabel = 'HEAD';
     const message = (args.flags.message as string[] | undefined)?.[0]
       ?? `Merge branch '${name}' into ${currentBranchName(repo) ?? 'HEAD'}`;
-    const result = mergeTrees(repo, base, ours, theirs, oursLabel, name);
-    applyMergeResult(repo, result);
+    let result = mergeTrees(repo, base, ours, theirs, oursLabel, name);
+    if (strategyOption && result.conflicts.length) {
+      // IMP-079: -X ours/theirs auto-resolves every conflict to that side.
+      const merged = { ...result.merged };
+      for (const c of result.conflicts) {
+        const side = strategyOption === 'ours' ? c.ours : c.theirs;
+        if (side) merged[c.path] = side;
+        else delete merged[c.path];
+      }
+      result = { merged, conflicts: [], autoMerged: result.autoMerged };
+      out.line(`strategy-option: resolving all conflicts with '${strategyOption}'`);
+    }
+    if (squash) {
+      applySquashResult(repo, result);
+    } else {
+      applyMergeResult(repo, result);
+    }
 
     if (reportMerge(result, out as never)) {
       if (squash) {

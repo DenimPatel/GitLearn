@@ -1,6 +1,6 @@
 import { register, requireRepo, type CommandSpec } from '../registry';
 import { E } from '../errors';
-import { branchRef, currentBranchName, remoteRef, resolveRefToOid, walkHistory } from '../refs';
+import { branchRef, currentBranchName, headOid, remoteRef, resolveRefToOid, walkHistory } from '../refs';
 import { firstLine, readCommit, short, writeObject } from '../objects';
 import { mergeBase } from '../merge/mergeBase';
 import { mergeTrees } from '../merge/mergeTrees';
@@ -8,6 +8,8 @@ import { applyCommit } from '../merge/apply';
 import { flattenTree, treeOfCommit, writeFlatTree } from '../trees';
 import { signature } from '../clock';
 import { requireOrigin } from './remotes';
+import { checkoutTree } from '../worktree';
+import { setHeadToBranch } from '../refs';
 import type { Oid, World } from '../types';
 
 /** The GitHub layer. Deliberately separate from git itself: a pull request is a
@@ -148,6 +150,51 @@ const gh: CommandSpec = {
         out.line(`Deleted branch ${target.sourceBranch}.`);
       }
       out.event({ type: 'pr-merged', id: target.id });
+      return;
+    }
+
+    if (sub === 'view') {
+      const idArg = args.positionals[2];
+      const pr = idArg
+        ? world.hosting.pullRequests.find((x) => String(x.id) === idArg.replace('#', ''))
+        : openPRs(world)[0] ?? world.hosting.pullRequests[0];
+      if (!pr) throw E.shell('no pull request to show — run: gh pr create');
+      out.line(
+        `title:\t${pr.title}`,
+        `state:\t${pr.status.toUpperCase()}`,
+        `head:\t${pr.sourceBranch}`,
+        `base:\t${pr.targetBranch}`,
+        `commits:\t${pr.commits.length}`,
+      );
+      if (pr.mergeStrategy) out.line(`merged-by:\t${pr.mergeStrategy} merge`);
+      return;
+    }
+
+    if (sub === 'checkout') {
+      // IMP-075: `gh pr checkout <n>` fetches the PR head and switches to it.
+      const idArg = args.positionals[2];
+      const pr = idArg
+        ? world.hosting.pullRequests.find((x) => String(x.id) === idArg.replace('#', ''))
+        : openPRs(world)[0];
+      if (!pr) throw E.shell('no open pull request to check out');
+      const tip = resolveRefToOid(origin, branchRef(pr.sourceBranch));
+      if (!tip) throw E.shell(`branch '${pr.sourceBranch}' is not on the remote yet`);
+      // Copy any objects we lack, then switch (creating the branch if needed).
+      for (const oid of walkHistory(origin, [tip])) if (!repo.objects[oid]) repo.objects[oid] = origin.objects[oid];
+      const stack = [readCommit(origin, tip).tree];
+      while (stack.length) {
+        const t = stack.pop()!;
+        const obj = origin.objects[t];
+        if (!obj) continue;
+        if (!repo.objects[t]) repo.objects[t] = obj;
+        if (obj.type === 'tree') for (const e of obj.entries) stack.push(e.oid);
+      }
+      const from = headOid(repo);
+      checkoutTree(repo, from, tip, { force: true });
+      repo.refs[branchRef(pr.sourceBranch)] = { kind: 'direct', target: tip };
+      setHeadToBranch(repo, branchRef(pr.sourceBranch), `gh pr checkout: switching to ${pr.sourceBranch}`);
+      out.line(`Switched to branch '${pr.sourceBranch}'`);
+      out.event({ type: 'head-moved', to: pr.sourceBranch, detached: false });
       return;
     }
 

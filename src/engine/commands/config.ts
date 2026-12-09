@@ -25,11 +25,21 @@ const config: CommandSpec = {
   ],
   concepts: ['config', 'identity'],
   handler: ({ world, args, out }) => {
+    // IMP-087: keys are case-insensitive in git (section and variable name are
+    // lowercased; only the value keeps its case). A few canonical camelCase
+    // keys the engine reads internally are mapped back.
+    const CANON: Record<string, string> = {
+      'init.defaultbranch': 'init.defaultBranch',
+      'user.signingkey': 'user.signingkey',
+    };
+    const normKey = (k: string | undefined): string | undefined =>
+      k === undefined ? undefined : (CANON[k.toLowerCase()] ?? k.toLowerCase());
     // Unlike every other git command, config works outside a repository: a
     // global name must be settable before the first `git init`. All scopes share
     // the one store the engine has, and the lesson says so plainly.
     const repo = world.local;
-    const [key, ...rest] = args.positionals;
+    const [rawKey, ...rest] = args.positionals;
+    const key = normKey(rawKey);
 
     if (args.flags.list !== undefined) {
       for (const [k, v] of Object.entries(repo.config)) out.line(`${k}=${v}`);

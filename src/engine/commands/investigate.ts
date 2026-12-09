@@ -39,7 +39,7 @@ const fileAt = (repo: Repository, oid: Oid, path: string): string | null => {
 
 const blame: CommandSpec = {
   name: 'blame', summary: 'Show which commit last touched each line of a file',
-  syntax: 'git blame <file>', flags: [], concepts: ['code-archaeology', 'history', 'diff'],
+  syntax: 'git blame [-L <start>,<end>] <file>', flags: [{ long: 'line-porcelain', short: 'L', arg: 'required' }], concepts: ['code-archaeology', 'history', 'diff'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const path = args.positionals[0];
@@ -67,9 +67,19 @@ const blame: CommandSpec = {
       state = next;
     }
 
-    state.forEach((entry, i) => {
+    let from = 0;
+    let to = state.length;
+    const range = flagValue(args, 'line-porcelain');
+    if (range) {
+      const [a, b] = range.split(',').map((x) => x.trim());
+      from = Math.max(0, parseInt(a, 10) - 1);
+      if (b?.startsWith('+')) to = from + parseInt(b.slice(1), 10);
+      else if (b) to = parseInt(b, 10);
+      if (to > state.length) to = state.length;
+    }
+    state.slice(from, to).forEach((entry, i) => {
       const c = readCommit(repo, entry.owner);
-      out.line(`^${short(entry.owner)} (${c.author.name} ${formatDate(c.author.timestamp)} ${i + 1}) ${entry.line}`);
+      out.line(`^${short(entry.owner)} (${c.author.name} ${formatDate(c.author.timestamp)} ${from + i + 1}) ${entry.line}`);
     });
   },
 };
@@ -100,20 +110,20 @@ const describe: CommandSpec = {
     if (!head) throw E.noCommitsYet();
 
     const includeLightweight = args.flags.tags !== undefined;
-    const distances = new Map<Oid, number>([[head, 0]]);
-    const queue: Oid[] = [head];
-    while (queue.length) {
-      const oid = queue.shift()!;
-      for (const p of readCommit(repo, oid).parents) {
-        if (!distances.has(p)) { distances.set(p, distances.get(oid)! + 1); queue.push(p); }
-      }
-    }
+    // IMP-070: distance is the number of commits in <tag>..HEAD (not BFS hops),
+    // and the -g suffix is HEAD's abbreviated id, as in real git.
+    const headSet = new Set(walk(repo, head));
+    const distFrom = (tagCommit: Oid): number | null => {
+      if (!headSet.has(tagCommit)) return null;
+      const excluded = new Set(walk(repo, tagCommit));
+      return [...headSet].filter((o) => !excluded.has(o)).length;
+    };
 
     let best: { name: string; commit: Oid; distance: number } | null = null;
     for (const t of tagCommits(repo)) {
       if (!includeLightweight && !t.annotated) continue;
-      const d = distances.get(t.commit);
-      if (d === undefined) continue;
+      const d = distFrom(t.commit);
+      if (d === null) continue;
       if (!best || d < best.distance || (d === best.distance && t.name < best.name)) {
         best = { name: t.name, commit: t.commit, distance: d };
       }
@@ -123,7 +133,7 @@ const describe: CommandSpec = {
     const abbrevFlag = flagValue(args, 'abbrev');
     if (abbrevFlag === '0' || best.distance === 0) { out.line(best.name); return; }
     const n = abbrevFlag ? parseInt(abbrevFlag, 10) : 7;
-    out.line(`${best.name}-${best.distance}-g${short(best.commit).slice(0, n)}`);
+    out.line(`${best.name}-${best.distance}-g${head.slice(0, n)}`);
   },
 };
 
@@ -172,6 +182,12 @@ export function unreachableCommits(repo: Repository): Oid[] {
   for (const ref of Object.values(repo.refs)) {
     if (ref.kind === 'direct') push(ref.target);
   }
+  // IMP-071: the stash (a real refs/stash in git) and the index count as
+  // reachability roots — but reflog-only commits ARE dangling, exactly as
+  // real fsck reports them: the reflog protects them from gc, it does not
+  // make them reachable from any ref.
+  for (const entry of repo.stash) push(entry.oid);
+  for (const e of repo.index.entries) push(e.oid);
   return Object.values(repo.objects)
     .filter((o) => o.type === 'commit' && !reachable.has(o.oid))
     .map((o) => o.oid)
@@ -251,7 +267,7 @@ function advanceBisect(repo: Repository, out: { line: (...s: string[]) => void }
 
 const bisect: CommandSpec = {
   name: 'bisect', summary: 'Binary-search history for the commit that introduced a bug',
-  syntax: 'git bisect start  |  git bisect good  |  git bisect bad  |  git bisect reset',
+  syntax: 'git bisect start [<bad> <good>]  |  git bisect good|bad|skip  |  git bisect reset',
   flags: [],
   concepts: ['code-archaeology', 'nothing-lost', 'dag'],
   handler: ({ world, args, out }) => {
@@ -266,8 +282,39 @@ const bisect: CommandSpec = {
         good: [], bad: null, remaining: [], current: null,
         origHead: head, origBranch: currentBranchRef(repo),
       };
-      out.line('status: waiting for both good and bad commits');
+      // IMP-089: `git bisect start <bad> <good>` jumps straight in.
+      const [badArg, ...goodArgs] = args.positionals.slice(1);
+      if (badArg) repo.bisect.bad = revParse(repo, badArg);
+      for (const g of goodArgs) repo.bisect.good.push(revParse(repo, g));
+      if (repo.bisect.bad && repo.bisect.good.length) { advanceBisect(repo, out); return; }
+      out.line(badArg ? 'status: waiting for good commits' : 'status: waiting for both good and bad commits');
       return;
+    }
+
+    if (sub === 'skip') {
+      if (!b.origHead) throw E.shell("error: You need to start by 'git bisect start'");
+      const skipped = b.current ?? head;
+      if (skipped) b.remaining = b.remaining.filter((c) => c !== skipped);
+      // Treating the skipped commit as untestable: exclude it via `good`-style
+      // exclusion is wrong (it is not good), so simply move to another candidate.
+      if (b.current) {
+        const candidates = b.remaining.filter((c) => c !== skipped);
+        b.remaining = candidates;
+        if (!candidates.length) { out.line('status: no more commits to test — remaining candidates were all skipped'); return; }
+        const mid = candidates[Math.floor(candidates.length / 2)];
+        const from = headOid(repo);
+        checkoutTree(repo, from, mid, { force: true });
+        setHeadDetached(repo, mid, `bisect: checkout ${short(mid)} (after skip)`);
+        b.current = mid;
+        out.line(`Bisecting: skipped ${short(skipped as import('../types').Oid)}`, `[${short(mid)}] ${firstLine(readCommit(repo, mid).message)}`);
+        return;
+      }
+      out.line('status: nothing to skip');
+      return;
+    }
+
+    if (sub === 'run') {
+      throw E.shell("error: 'git bisect run' needs to execute a test script at each step, which this simulator cannot do safely. Test each commit yourself with 'git bisect good/bad', or write the verdict down and bisect manually.");
     }
 
     if (sub === 'reset') {
@@ -286,7 +333,7 @@ const bisect: CommandSpec = {
       return;
     }
 
-    if (sub !== 'good' && sub !== 'bad') {
+    if (sub !== 'good' && sub !== 'bad' && sub !== 'skip' && sub !== 'run') {
       throw E.shell(`error: unknown bisect subcommand: ${sub ?? ''}`);
     }
     // origHead doubles as the "bisect is running" marker.

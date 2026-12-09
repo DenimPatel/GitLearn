@@ -75,11 +75,22 @@ const rm: CommandSpec = {
     if (!args.positionals.length) throw E.shell('rm: missing operand');
     for (const p of args.positionals) {
       const np = norm(p);
-      if (world.local.worktree.files[np] === undefined) {
+      const files = world.local.worktree.files;
+      const underDir = Object.keys(files).filter((f) => f.startsWith(np.replace(/\/$/, '') + '/'));
+      // IMP-096: like a real shell, `rm dir` refuses without -r (it used to
+      // silently do nothing), and `rm -r dir` actually removes the tree.
+      if (files[np] === undefined && underDir.length) {
+        if (args.flags.recursive === undefined && args.flags.force === undefined) {
+          throw E.shell(`rm: cannot remove '${p}': Is a directory`);
+        }
+        for (const f of underDir) { delete files[f]; out.event({ type: 'file-written', path: f }); }
+        continue;
+      }
+      if (files[np] === undefined) {
         if (args.flags.force === undefined) throw E.shell(`rm: cannot remove '${p}': No such file or directory`);
         continue;
       }
-      delete world.local.worktree.files[np];
+      delete files[np];
       out.event({ type: 'file-written', path: np });
     }
   },

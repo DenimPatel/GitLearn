@@ -44,6 +44,39 @@ export function tryRevParse(repo: Repository, rev: string): Oid | null {
     return oid;
   }
 
+  // IMP-091: `<rev>^{}` / `<rev>^{commit}` peel annotated tags to their commit.
+  const peel = rev.match(/^(.+)\^\{(commit|tag)?\}$/);
+  if (peel) {
+    const base = tryRevParse(repo, peel[1]);
+    if (!base) return null;
+    let oid = base;
+    // tryRevParse may already have dereferenced; peel any tag chain explicitly.
+    for (;;) {
+      const o: GitObject | undefined = repo.objects[oid];
+      if (o?.type === 'tag') { oid = o.object; continue; }
+      break;
+    }
+    return repo.objects[oid]?.type === 'commit' ? oid : null;
+  }
+
+  // IMP-091: `<branch>@{upstream}` / `@{u}` — the tracking branch.
+  const upstreamMatch = rev.match(/^(.*)@\{(upstream|u)\}$/);
+  if (upstreamMatch) {
+    const [, name] = upstreamMatch;
+    let branchFull: string | null = null;
+    if (name === '') {
+      const head = repo.refs[HEAD];
+      branchFull = head?.kind === 'symbolic' ? head.target : null;
+    } else {
+      branchFull = resolveRefName(repo, name);
+    }
+    if (!branchFull) return null;
+    const up = repo.upstream[branchFull];
+    if (!up) return null;
+    const oid = resolveRefToOid(repo, up);
+    return oid ? derefTag(repo, oid) : null;
+  }
+
   // Reflog and previous-branch syntax.
   const at = rev.match(/^(.*)@\{(-?\d+)\}$/);
   if (at) {

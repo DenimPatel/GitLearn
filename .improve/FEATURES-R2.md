@@ -1,0 +1,110 @@
+# Round 2 backlog — IMP-063..162 (100 items)
+Baseline: ce45d02, 249 tests. Status flips to DONE as each lands; verification = npm test per batch + live screenshots at end.
+
+## Engine (IMP-063..100)
+- IMP-063 log --stat real per-commit file stats. Files: commands/basics.ts. — DONE
+- IMP-064 log -p/--patch prints patch per commit vs first parent. — DONE
+- IMP-065 log --grep filter, log -- <path> pathspec, log ^rev exclusion, log A..B range. — DONE
+- IMP-066 log --max-count long flag + `log -<n>` combined already; ensure --oneline combos. Files: basics.ts flags. — DONE
+- IMP-067 diff HEAD (worktree vs HEAD) + diff --cached <rev> vs index. — DONE
+- IMP-068 diff --stat/--shortstat per-file + totals. — DONE
+- IMP-069 diff --staged with rev arg compares rev→index (was ignored). — DONE
+- IMP-070 describe: reachable-tags only, exact tag, distance count, --tags/--long/--match? (tags+long). — DONE
+- IMP-071 fsck: stash/reflog reachability (no false dangling), connectivity + proper dangling output. — DONE
+- IMP-072 count-objects (-v by type). — DONE
+- IMP-073 update-ref set/delete with reflog + validation. — DONE
+- IMP-074 symbolic-ref read/write (set HEAD target). — DONE
+- IMP-075 gh pr view + gh pr checkout. — DONE
+- IMP-076 fetch named remote, refspec src:dst ff updates, --prune, fetch tags incl. annotated objects. — DONE
+- IMP-077 clone --branch, clone --bare (no checkout), all-branch remote-tracking, annotated tag objects copied. — DONE
+- IMP-078 merge with >1 head: accurate refusal instead of silently eating refs. — DONE
+- IMP-079 merge -X ours/theirs conflict strategy. — DONE
+- IMP-080 merge --no-ff forces merge commit on ff-able merge. — DONE
+- IMP-081 squash preserves previously staged unrelated changes (overlay on index, not replace). — DONE
+- IMP-082 rebase --root. — DONE
+- IMP-083 rebase --onto <newbase> <branch>. — DONE
+- IMP-084 reset <path> / reset HEAD -- <path> unstages only named paths. — DONE
+- IMP-085 stash push -m/-u/--keep-index; stash show prints diffstat. — DONE
+- IMP-086 clean -e <pattern> exclude. — DONE
+- IMP-087 config --list merged scopes, --unset, case-insensitive keys. — DONE
+- IMP-088 ls-files -o/-d/-m. — DONE
+- IMP-089 bisect start <bad> <good> explicit revs + bisect skip; bisect run honest guidance. — DONE
+- IMP-090 blame -L <a>,<b> line range. — DONE
+- IMP-091 rev-parse: <rev>^{} peel, @{upstream}/@{u} for branch. — DONE
+- IMP-092 rev-list (--count/--max-count) plumbing. — DONE
+- IMP-093 merge-base plumbing command. — DONE
+- IMP-094 write-tree plumbing (index→tree oid). — DONE
+- IMP-095 branch --list <pattern>, --merged/--no-merged, -r w/ upstream info; tag --list <pattern>; tag -d multiple. — DONE
+- IMP-096 shell rm -r dir / plain rm dir errors like a real shell (no silent no-op); cp/mv dir errors. — DONE
+- IMP-097 cherry-pick -m <n> mainline for merges; cherry-pick A..B range. — DONE
+- IMP-098 status long header: branch, upstream, ahead/behind (like real git). — DONE
+- IMP-099 rebase squashing during sequencer keeps state (verify+fix) / interactive edge errors accurate. — DONE
+- IMP-100 status sequencer banner (merging/rebasing/cherry-picking… with abort/continue hint). — DONE
+
+## UI/UX/a11y (IMP-101..124)
+- IMP-101 Focus trap util applied to drawer + ConceptMap; background inert-ish (trap Tab).
+- IMP-102 Escape closes dialogs returning focus to trigger (drawer+concept map).
+- IMP-103 CommandPalette ↑/↓+Enter keyboard nav, aria-activedescendant.
+- IMP-104 Terminal completion list ↑/↓ selection.
+- IMP-105 Terminal font-size A-/A+ persisted (UI prefs).
+- IMP-106 Terminal header Copy transcript + Clear buttons.
+- IMP-107 CommitGraph keyboard nav (focusable rows, arrows, Enter).
+- IMP-108 CommitGraph legend (HEAD/branch/tag/remote chips explained).
+- IMP-109 CommitGraph sim-relative time ("t−3" ticks from latest commit).
+- IMP-110 ThreeTrees shows deleted tracked files (state + restore fill).
+- IMP-111 Inspector objects type filter chips.
+- IMP-112 Inspector refs search filter.
+- IMP-113 Curriculum rail lesson search filter.
+- IMP-114 Rail "Next incomplete" jump button.
+- IMP-115 ConceptMap text/state filter.
+- IMP-116 Welcome resume CTA on replay ("Continue: <next lesson>").
+- IMP-117 LessonPanel "Done when:" line from step check desc.
+- IMP-118 Focus-terminal toggle hiding visualiser panels (persisted).
+- IMP-119 Persist UI prefs (rail open, font size, focus mode) in `gitlearn.prefs.v1`.
+- IMP-120 Print stylesheet (hide chrome, show lesson+terminal text).
+- IMP-121 Small-target sweep: remaining <28px controls bumped (graph copy, palette rows).
+- IMP-122 ConceptMap arrow-key grid navigation.
+- IMP-123 Inspector reflog/stash rows click-to-fill (reset --hard / stash apply, fill-only labelled).
+- IMP-124 Terminal multiline paste executes lines sequentially.
+
+## Content (IMP-125..144)
+- IMP-125 Lesson: reading patches (log -p / show).
+- IMP-126 Lesson: git describe & version naming.
+- IMP-127 Lesson: fsck & unreachable objects (practised).
+- IMP-128 Lesson: rebase --onto.
+- IMP-129 Lesson: unstage one path (reset path).
+- IMP-130 Lesson: fetch refspecs & prune.
+- IMP-131 Lesson: merge --no-ff vs --ff-only strategies.
+- IMP-132 Lesson: HEAD & symbolic-ref anatomy / detached rescue.
+- IMP-133 Lesson: plumbing tour 2 (update-ref, write-tree, rev-list, merge-base).
+- IMP-134 Bisect lesson: explicit start revs + skip steps.
+- IMP-135 Lesson: stash push -m/-u/--keep-index.
+- IMP-136 Blame lesson: -L range steps.
+- IMP-137 Detail pass: detail text for 10 thin steps (snapshots/undo core).
+- IMP-138 Enrich four 2-step lessons with a third step each.
+- IMP-139 Predictions for two later-module lessons (github/teamwork).
+- IMP-140 Pitfalls: push --force, merge-before-review, amend-pushed (3 steps).
+- IMP-141 New scenario `tagged-history` used by describe lesson (+ determinism).
+- IMP-142 Lesson: comparing ranges (diff HEAD, A..B, log ranges).
+- IMP-143 Signing lesson: practise config signingkey + commit -S honest field step.
+- IMP-144 Clone lesson: --bare step (bare remote concept practised).
+
+## Quality/perf/tooling/docs (IMP-145..162)
+- IMP-145 flattenTree WeakMap memoization.
+- IMP-146 status(): parse ignore once per call; content-hash cache.
+- IMP-147 walkHistory heap-based topo (no sort+shift per pop).
+- IMP-148 visibleTips single-pass reachable/tips computation.
+- IMP-149 hosting reachableCommits single set (no re-walk in filter).
+- IMP-150 React.memo panels + read-only execute fast path (spec.readonly) w/ history shallow-append.
+- IMP-151 index.html: description, OG/Twitter, canonical, manifest link.
+- IMP-152 manifest.webmanifest + icon (inline SVG data URI).
+- IMP-153 vendor chunk split (react/manualChunks).
+- IMP-154 Bundle size budget script wired into `check`.
+- IMP-155 jsdom UI component tests (Prediction, Markdown, ThreeTrees deleted row).
+- IMP-156 Coverage script (@vitest/coverage-v8) `npm run coverage`.
+- IMP-157 CI: Node 18/20 matrix + dist artifact upload (main only).
+- IMP-158 Dependabot config (npm + actions, weekly, grouped).
+- IMP-159 .nvmrc.
+- IMP-160 CONTRIBUTING.md (setup, lesson authoring, checks, commit style).
+- IMP-161 CHANGELOG.md (round 1+2 Unreleased).
+- IMP-162 README screenshots section (docs/img from verified captures) + feature list sync.

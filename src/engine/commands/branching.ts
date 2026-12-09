@@ -28,6 +28,11 @@ const branch: CommandSpec = {
     { long: 'all', short: 'a', arg: 'none' },
     { long: 'move', short: 'm', arg: 'none' },
     { long: 'verbose', short: 'v', arg: 'none' },
+    { long: 'list', short: 'l', arg: 'none' },
+    { long: 'merged', arg: 'none' },
+    { long: 'no-merged', arg: 'none' },
+    { long: 'remotes', short: 'r', arg: 'none' },
+    { long: 'contains', arg: 'required' },
   ],
   concepts: ['branch', 'ref', 'dag'],
   handler: ({ world, args, out }) => {
@@ -64,11 +69,25 @@ const branch: CommandSpec = {
       return;
     }
 
-    if (!first) {
-      const showRemote = args.flags.all !== undefined;
-      const verbose = args.flags.verbose !== undefined;
+    // IMP-095: listing forms — pattern via --list or a bare positional that
+    // is not an existing branch, --merged/--no-merged, --contains.
+    const globToRe = (pat: string) => new RegExp('^' + pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$');
+    const wantsList = args.flags.list !== undefined || args.flags.merged !== undefined
+      || args.flags['no-merged'] !== undefined || args.flags.contains !== undefined || args.flags.remotes !== undefined
+      || (first !== undefined && (first.includes('*') || first.includes('?')) && !repo.refs[branchRef(first)]);
+    if (!first || wantsList) {
       const current = currentBranchName(repo);
+      const head = headOid(repo);
+      const pattern = args.flags.list !== undefined || (first?.includes('*') || first?.includes('?')) ? first : undefined;
+      const containsArg = (args.flags.contains as string[] | undefined)?.[0];
+      const containsOid = containsArg ? revParse(repo, containsArg) : null;
+      const showRemote = args.flags.all !== undefined || args.flags.remotes !== undefined;
+      const verbose = args.flags.verbose !== undefined || args.flags.merged !== undefined || args.flags['no-merged'] !== undefined;
       for (const b of listBranches(repo)) {
+        if (pattern && !globToRe(pattern).test(b.short)) continue;
+        if (args.flags.merged !== undefined && head && !isAncestor(repo, b.oid, head)) continue;
+        if (args.flags['no-merged'] !== undefined && head && isAncestor(repo, b.oid, head)) continue;
+        if (containsOid && !isAncestor(repo, containsOid, b.oid)) continue;
         out.line(`${b.short === current ? '* ' : '  '}${b.short}${verbose ? ` ${short(b.oid)} ${firstLine(readCommit(repo, b.oid).message)}` : ''}`);
       }
       if (showRemote) {
@@ -247,13 +266,22 @@ const tag: CommandSpec = {
     const [name, target] = args.positionals;
 
     if (!name || args.flags.list !== undefined) {
-      for (const t of listTags(repo)) out.line(t.short);
+      const pattern = name && args.flags.list !== undefined ? name : undefined;
+      for (const t of listTags(repo)) {
+        if (pattern && !new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$').test(t.short)) continue;
+        out.line(t.short);
+      }
       return;
     }
     if (args.flags.delete !== undefined) {
-      if (!repo.refs[tagRef(name)]) throw E.shell(`error: tag '${name}' not found.`);
-      deleteRef(repo, tagRef(name));
-      out.line(`Deleted tag '${name}'`);
+      // IMP-095: `git tag -d a b c` deletes them all (and says which failed).
+      let failed = false;
+      for (const n of args.positionals) {
+        if (!repo.refs[tagRef(n)]) { out.line(`error: tag '${n}' not found.`); failed = true; continue; }
+        deleteRef(repo, tagRef(n));
+        out.line(`Deleted tag '${n}'`);
+      }
+      if (failed) out.exit(1);
       return;
     }
     if (repo.refs[tagRef(name)]) throw E.alreadyExistsTag(name);
@@ -276,11 +304,20 @@ const tag: CommandSpec = {
 };
 
 const symbolicRef: CommandSpec = {
-  name: 'symbolic-ref', summary: 'Show what HEAD actually points at',
-  syntax: 'git symbolic-ref HEAD', flags: [{ long: 'short', arg: 'none' }],
+  name: 'symbolic-ref', summary: 'Show (or set!) what HEAD actually points at',
+  syntax: 'git symbolic-ref HEAD [<ref>]', flags: [{ long: 'short', arg: 'none' }],
   concepts: ['ref', 'detached-head'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
+    const [refName, target] = args.positionals;
+    if (target) {
+      // IMP-074: writing HEAD's symbolic target — plumbing's detach/reattach.
+      if (refName !== HEAD) throw E.shell(`fatal: refusing to rewrite '${refName ?? ''}' symbolically here`);
+      const fullTarget = target.startsWith('refs/') ? target : branchRef(target);
+      repo.refs[HEAD] = { kind: 'symbolic', target: fullTarget };
+      out.event({ type: 'head-moved', to: shortenRef(fullTarget), detached: false });
+      return;
+    }
     const r = repo.refs[HEAD];
     if (!r || r.kind !== 'symbolic') {
       throw new GitError(['fatal: ref HEAD is not a symbolic ref'], 128, [], 'detached');

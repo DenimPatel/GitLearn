@@ -27,6 +27,21 @@ function requireOrigin(world: World): Repository {
 
 /** Copies a commit and everything it reaches from one repository into another.
  *  This is what "pushing" and "fetching" actually move: objects, then a ref. */
+/** Copies one object (and, for an annotated tag, the tag object itself plus
+ *  its target history) — clone/fetch of annotated tags used to lose the tag. */
+function transferAnyObject(from: Repository, to: Repository, oid: Oid): number {
+  const obj = from.objects[oid];
+  if (!obj) return 0;
+  if (obj.type === 'tag') {
+    let copied = 0;
+    if (!to.objects[oid]) { to.objects[oid] = obj; copied++; }
+    return copied + transferObjects(from, to, obj.object);
+  }
+  if (obj.type === 'commit') return transferObjects(from, to, oid);
+  if (!to.objects[oid]) { to.objects[oid] = obj; return 1; }
+  return 0;
+}
+
 function transferObjects(from: Repository, to: Repository, tip: Oid): number {
   let copied = 0;
   for (const oid of walkHistory(from, [tip])) {
@@ -119,13 +134,24 @@ const remote: CommandSpec = {
 
 const clone: CommandSpec = {
   name: 'clone', summary: 'Copy an entire repository — history and all',
-  syntax: 'git clone <url>', flags: [], concepts: ['clone', 'distributed', 'remote-tracking-ref'],
+  syntax: 'git clone [--bare] [-b <branch>] <url>',
+  flags: [
+    { long: 'bare', arg: 'none' },
+    { long: 'branch', short: 'b', arg: 'required' },
+    { long: 'depth', arg: 'required' },
+  ],
+  concepts: ['clone', 'distributed', 'remote-tracking-ref'],
   handler: ({ world, args, out }) => {
     const url = args.positionals[0] ?? DEFAULT_URL;
     if (!world.origin) throw E.noRemote(url);
     const origin = world.origin;
+    if (args.flags.depth !== undefined) {
+      throw E.shell('error: --depth (shallow clone) is not modelled here — this clone always copies full history. Remove --depth to proceed.');
+    }
+    const bare = args.flags.bare !== undefined;
+    const branchFlag = (args.flags.branch as string[] | undefined)?.[0];
 
-    const local = emptyRepo();
+    const local = emptyRepo({ bare });
     initRepo(local);
     local.remotes.origin = { url };
     out.line(`Cloning into 'project'...`);
@@ -140,21 +166,23 @@ const clone: CommandSpec = {
     for (const [name, ref] of Object.entries(origin.refs)) {
       if (!name.startsWith('refs/tags/')) continue;
       if (ref.kind !== 'direct') continue;
-      transferObjects(origin, local, ref.target);
+      transferAnyObject(origin, local, ref.target);
       local.refs[name] = { kind: 'direct', target: ref.target };
     }
 
     const originHead = resolveSymbolic(origin, HEAD);
-    const defaultBranch = originHead.startsWith(headsPrefix) ? shortenRef(originHead) : 'main';
+    const defaultBranch = branchFlag ?? (originHead.startsWith(headsPrefix) ? shortenRef(originHead) : 'main');
     const tip = resolveRefToOid(origin, branchRef(defaultBranch));
     if (tip) {
       local.refs[branchRef(defaultBranch)] = { kind: 'direct', target: tip };
       local.upstream[branchRef(defaultBranch)] = remoteRef('origin', defaultBranch);
       local.refs[HEAD] = { kind: 'symbolic', target: branchRef(defaultBranch) };
-      const flat = flatTreeOfCommit(local, tip);
-      local.index = indexFromFlat(flat);
-      for (const [p, oid] of Object.entries(flat)) {
-        local.worktree.files[p] = (local.objects[oid] as { content: string }).content;
+      if (!bare) {
+        const flat = flatTreeOfCommit(local, tip);
+        local.index = indexFromFlat(flat);
+        for (const [pth, oid] of Object.entries(flat)) {
+          local.worktree.files[pth] = (local.objects[oid] as { content: string }).content;
+        }
       }
       out.line(`Receiving objects: 100% (${walkHistory(local, [tip]).length} commits), done.`);
     }
@@ -165,29 +193,87 @@ const clone: CommandSpec = {
 
 const fetch: CommandSpec = {
   name: 'fetch', summary: 'Download from the remote — and touch nothing of yours',
-  syntax: 'git fetch', flags: [{ long: 'all', arg: 'none' }],
+  syntax: 'git fetch [<remote>] [<refspec>] [--prune]',
+  flags: [
+    { long: 'all', arg: 'none' }, { long: 'prune', arg: 'none' },
+    { long: 'tags', short: 't', arg: 'none' }, { long: 'force', short: 'f', arg: 'none' },
+  ],
   concepts: ['fetch', 'fetch-vs-pull', 'remote-tracking-ref'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
+    const remoteName = args.positionals.find((x) => repo.remotes[x]) ?? 'origin';
+    if (!repo.remotes[remoteName]) throw E.noRemote(remoteName);
     const origin = requireOrigin(world);
-    void args;
+    const url = repo.remotes[remoteName].url;
     const updated: string[] = [];
+    const refspec = args.positionals.find((x) => x.includes(':'));
+    const prune = args.flags.prune !== undefined;
 
-    // The whole point of fetch: it writes refs/remotes/*, never refs/heads/*.
-    for (const [name, ref] of Object.entries(origin.refs)) {
-      if (!name.startsWith(headsPrefix) || ref.kind !== 'direct') continue;
-      const branch = shortenRef(name);
-      const tracking = remoteRef('origin', branch);
+    const fetchBranch = (branch: string, dstBranch: string | null) => {
+      const remoteTip = resolveRefToOid(origin, branchRef(branch));
+      if (!remoteTip) return;
+      const tracking = remoteRef(remoteName, branch);
       const before = resolveRefToOid(repo, tracking);
-      if (before === ref.target) continue;
-      transferObjects(origin, repo, ref.target);
-      repo.refs[tracking] = { kind: 'direct', target: ref.target };
-      updated.push(`   ${before ? short(before) : '*'}..${short(ref.target)}  ${branch} -> origin/${branch}`);
-      out.event({ type: 'ref-moved', ref: tracking, from: before, to: ref.target });
+      if (before !== remoteTip) {
+        transferObjects(origin, repo, remoteTip);
+        repo.refs[tracking] = { kind: 'direct', target: remoteTip };
+        updated.push(`   ${before ? short(before) : '*'}..${short(remoteTip)}  ${branch} -> ${remoteName}/${branch}`);
+        out.event({ type: 'ref-moved', ref: tracking, from: before, to: remoteTip });
+      }
+      if (dstBranch) {
+        // `git fetch origin main:mine` — a refspec with an explicit destination
+        // is the one fetch form that moves a local branch (fast-forward only).
+        const dstRef = branchRef(dstBranch);
+        const current = resolveRefToOid(repo, dstRef);
+        if (current !== remoteTip) {
+          if (current && !isAncestor(repo, current, remoteTip) && args.flags.force === undefined) {
+            throw E.shell(`fatal: refusing to fetch into '${dstBranch}' would clobber local commits (not a fast-forward). Use a different destination or -f.`);
+          }
+          transferObjects(origin, repo, remoteTip);
+          updateRef(repo, dstRef, remoteTip, 'fetch refspec');
+          if (repo.refs[HEAD]?.kind === 'symbolic' && repo.refs[HEAD].kind === 'symbolic' && (repo.refs[HEAD] as { target: string }).target === dstRef) {
+            checkoutTree(repo, current, remoteTip, { force: true });
+          }
+          updated.push(`   ${current ? short(current) : '*'}..${short(remoteTip)}  ${branch} -> ${dstBranch}`);
+        }
+      }
+    };
+
+    if (refspec) {
+      const [src, dst] = refspec.split(':');
+      fetchBranch(src, dst || null);
+    } else {
+      const onlyBranch = args.positionals.find((x) => x !== remoteName && !x.startsWith('-'));
+      for (const [name, ref] of Object.entries(origin.refs)) {
+        if (!name.startsWith(headsPrefix) || ref.kind !== 'direct') continue;
+        const branch = shortenRef(name);
+        if (onlyBranch && branch !== onlyBranch) continue;
+        fetchBranch(branch, null);
+      }
+      if (prune) {
+        const prefix = `refs/remotes/${remoteName}/`;
+        for (const existing of Object.keys(repo.refs)) {
+          if (!existing.startsWith(prefix)) continue;
+          const branch = existing.slice(prefix.length);
+          if (!resolveRefToOid(origin, branchRef(branch))) {
+            delete repo.refs[existing];
+            updated.push(` - [pruned] ${remoteName}/${branch}`);
+          }
+        }
+      }
+    }
+
+    // Tags pointing into fetched history come along (annotated objects included).
+    for (const [name, ref] of Object.entries(origin.refs)) {
+      if (!name.startsWith('refs/tags/') || ref.kind !== 'direct') continue;
+      if (repo.refs[name]) continue;
+      transferAnyObject(origin, repo, ref.target);
+      repo.refs[name] = { kind: 'direct', target: ref.target };
+      updated.push(` * [new tag] ${shortenRef(name)}`);
     }
 
     if (updated.length) {
-      out.line(`From ${repo.remotes.origin.url}`, ...updated);
+      out.line(`From ${url}`, ...updated);
       out.event({ type: 'fetched', refs: updated });
     }
   },
@@ -222,8 +308,22 @@ const push: CommandSpec = {
       return;
     }
 
-    const branch = args.positionals[1] ?? currentBranchName(repo);
-    if (!branch) throw E.noCommitsYet();
+    const rawBranch = args.positionals[1] ?? currentBranchName(repo);
+    if (!rawBranch) throw E.noCommitsYet();
+    // IMP-095: `git push origin :branch` deletes the remote branch (empty src).
+    if (rawBranch.startsWith(':')) {
+      const dst = rawBranch.slice(1);
+      if (!origin.refs[branchRef(dst)]) throw E.branchNotFound(dst);
+      delete origin.refs[branchRef(dst)];
+      delete repo.refs[remoteRef('origin', dst)];
+      out.line(`To ${url}`, ` - [deleted]         ${dst}`);
+      out.event({ type: 'ref-deleted', ref: branchRef(dst) });
+      return;
+    }
+    // IMP-095: `git push origin src:dst` publishes src under a different name.
+    const [srcBranch, dstBranch] = rawBranch.includes(':') ? rawBranch.split(':') : [rawBranch, rawBranch];
+    const branch = srcBranch;
+    const remoteBranch = dstBranch || srcBranch;
 
     const localRef = branchRef(branch);
     const localTip = resolveRefToOid(repo, localRef);
@@ -249,7 +349,8 @@ const push: CommandSpec = {
       throw E.noUpstream(branch);
     }
 
-    const remoteTip = resolveRefToOid(origin, localRef);
+    const remoteRefName = branchRef(remoteBranch);
+    const remoteTip = resolveRefToOid(origin, remoteRefName);
     const force = args.flags.force !== undefined;
     const lease = args.flags['force-with-lease'] !== undefined;
     // Reject unless we're strictly ahead: the remote has work we don't have.
@@ -270,18 +371,18 @@ const push: CommandSpec = {
     }
 
     transferObjects(repo, origin, localTip);
-    origin.refs[localRef] = { kind: 'direct', target: localTip };
+    origin.refs[remoteRefName] = { kind: 'direct', target: localTip };
     if (!origin.refs[HEAD]) origin.refs[HEAD] = { kind: 'symbolic', target: localRef };
-    repo.refs[remoteRef('origin', branch)] = { kind: 'direct', target: localTip };
-    if (args.flags['set-upstream'] !== undefined) repo.upstream[localRef] = remoteRef('origin', branch);
+    repo.refs[remoteRef('origin', remoteBranch)] = { kind: 'direct', target: localTip };
+    if (args.flags['set-upstream'] !== undefined && remoteBranch === branch) repo.upstream[localRef] = remoteRef('origin', branch);
 
     const count = walkHistory(repo, [localTip]).length;
     out.line(
       `Enumerating objects: ${count}, done.`,
       `To ${url}`,
       remoteTip
-        ? `   ${short(remoteTip)}..${short(localTip)}  ${branch} -> ${branch}`
-        : ` * [new branch]      ${branch} -> ${branch}`,
+        ? `   ${short(remoteTip)}..${short(localTip)}  ${branch} -> ${remoteBranch}`
+        : ` * [new branch]      ${branch} -> ${remoteBranch}`,
     );
     if (args.flags['set-upstream'] !== undefined) {
       out.line(`branch '${branch}' set up to track 'origin/${branch}'.`);

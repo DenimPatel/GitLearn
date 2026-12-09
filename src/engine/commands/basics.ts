@@ -15,7 +15,7 @@ import { revParse, tryRevParse, commitRange } from '../revparse';
 import { blobFromWorktree, ignored, normalizePath, worktreeFlat } from '../worktree';
 import { renderStatus, status } from '../status';
 import { signature, formatDate } from '../clock';
-import { unifiedDiff, summaryLine } from '../diff/unified';
+import { renderStat, unifiedDiff, summaryLine, type FileDiff } from '../diff/unified';
 import { diffLines, splitLines } from '../diff/lcs';
 import type { Oid, Repository } from '../types';
 
@@ -311,14 +311,25 @@ const log: CommandSpec = {
     { long: 'stat', arg: 'none' },
     { long: 'patch', short: 'p', arg: 'none' },
     { long: 'author', arg: 'required' },
+    { long: 'grep', arg: 'required' },
+    { long: 'shortstat', arg: 'none' },
     { long: 'pickaxe', short: 'S', arg: 'required' },
   ],
   concepts: ['history', 'dag', 'parent'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
+    // IMP-065: `git log -- <path>` filters by path; `^rev` excludes a rev's ancestry.
+    const dashDashAt = args.raw.search(/\s--(\s|$)/);
+    const pathFilters = dashDashAt === -1 ? [] : args.raw.slice(dashDashAt).trim().split(/\s+/).slice(1);
+    const revArgs = args.positionals.filter((x) => !pathFilters.length || !args.raw.slice(dashDashAt).includes(x) || tryRevParse(repo, x) !== null);
+    const negativeTips = args.positionals.filter((x) => x.startsWith('^')).map((x) => revParse(repo, x.slice(1)));
+    const positiveRevs = revArgs.filter((x) => !x.startsWith('^'));
     let commits: Oid[];
-    if (args.positionals.length) {
-      commits = commitsForRevisions(repo, args.positionals);
+    if (negativeTips.length && !positiveRevs.length) {
+      const head = headOid(repo);
+      commits = head ? walkHistory(repo, [head]) : [];
+    } else if (positiveRevs.length) {
+      commits = commitsForRevisions(repo, positiveRevs);
     } else {
       const head = headOid(repo);
       const tips: Oid[] = args.flags.all !== undefined
@@ -329,6 +340,16 @@ const log: CommandSpec = {
       if (!tips.length) throw E.noCommitsYet();
       commits = walkHistory(repo, tips);
     }
+
+    if (negativeTips.length) {
+      const excluded = new Set(negativeTips.flatMap((t) => walkHistory(repo, [t])));
+      commits = commits.filter((o) => !excluded.has(o));
+    }
+    if (pathFilters.length) {
+      commits = commits.filter((oid) => commitTouchesPaths(repo, oid, pathFilters));
+    }
+    const grep = flagValue(args, 'grep');
+    if (grep) commits = commits.filter((oid) => readCommit(repo, oid).message.includes(grep));
 
     const author = flagValue(args, 'author');
     if (author) {
@@ -366,24 +387,44 @@ const log: CommandSpec = {
         for (const l of c.message.split('\n')) out.line(`    ${l}`);
         out.line('');
       }
-      if (patch) out.line(...diffOfCommit(repo, oid));
+      if (patch) out.line(...diffOfCommit(repo, oid, pathFilters));
+      else if (args.flags.stat !== undefined || args.flags.shortstat !== undefined) {
+        const diffs = fileDiffsOfCommit(repo, oid, pathFilters);
+        if (args.flags.stat !== undefined) out.line(...renderStat(diffs));
+        else if (diffs.length) {
+          out.line(summaryLine({ files: diffs.length, insertions: diffs.reduce((n, d) => n + d.insertions, 0), deletions: diffs.reduce((n, d) => n + d.deletions, 0) }));
+        }
+        out.line('');
+      }
     }
   },
 };
 
 /** The unified diff a commit introduced, against its first parent. */
-function diffOfCommit(repo: Repository, oid: Oid): string[] {
+function diffOfCommit(repo: Repository, oid: Oid, pathFilters: string[] = []): string[] {
+  return fileDiffsOfCommit(repo, oid, pathFilters).flatMap((d) => d.hunks);
+}
+
+function pathMatches(p: string, filters: string[]): boolean {
+  return !filters.length || filters.some((f) => p === f || p.startsWith(f.replace(/\/$/, '') + '/'));
+}
+
+function fileDiffsOfCommit(repo: Repository, oid: Oid, pathFilters: string[] = []): FileDiff[] {
   const c = readCommit(repo, oid);
   const before = flatTreeOfCommit(repo, c.parents[0] ?? null);
   const after = flatTreeOfCommit(repo, oid);
-  const lines: string[] = [];
+  const out: FileDiff[] = [];
   for (const p of [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()) {
-    if (before[p] === after[p]) continue;
-    lines.push(...unifiedDiff(p,
+    if (before[p] === after[p] || !pathMatches(p, pathFilters)) continue;
+    out.push(unifiedDiff(p,
       before[p] ? readBlob(repo, before[p]).content : '',
-      after[p] ? readBlob(repo, after[p]).content : '').hunks);
+      after[p] ? readBlob(repo, after[p]).content : ''));
   }
-  return lines;
+  return out;
+}
+
+function commitTouchesPaths(repo: Repository, oid: Oid, filters: string[]): boolean {
+  return fileDiffsOfCommit(repo, oid, filters).length > 0;
 }
 
 /** Resolves `git log` positional revisions: `A`, `A..B` and `A...B`. */
@@ -443,7 +484,7 @@ function decorate(repo: Repository, oid: Oid): string {
 
 const show: CommandSpec = {
   name: 'show', summary: 'Show a commit and the change it introduced',
-  syntax: 'git show <commit>', flags: [], concepts: ['commit-object', 'diff'],
+  syntax: 'git show <commit> [--stat]', flags: [{ long: 'stat', arg: 'none' }, { long: 'shortstat', arg: 'none' }], concepts: ['commit-object', 'diff'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     // IMP-042: `git show HEAD~1:README.md` prints that revision's file.
@@ -475,6 +516,14 @@ const show: CommandSpec = {
     out.line('');
     const before = flatTreeOfCommit(repo, c.parents[0] ?? null);
     const after = flatTreeOfCommit(repo, oid);
+    if (args.flags.stat !== undefined || args.flags.shortstat !== undefined) {
+      const diffs = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+        .filter((p) => before[p] !== after[p])
+        .map((p) => unifiedDiff(p, before[p] ? readBlob(repo, before[p]).content : '', after[p] ? readBlob(repo, after[p]).content : ''));
+      if (args.flags.stat !== undefined) out.line(...renderStat(diffs));
+      else if (diffs.length) out.line(summaryLine({ files: diffs.length, insertions: diffs.reduce((n, d) => n + d.insertions, 0), deletions: diffs.reduce((n, d) => n + d.deletions, 0) }));
+      return;
+    }
     for (const p of new Set([...Object.keys(before), ...Object.keys(after)])) {
       if (before[p] === after[p]) continue;
       out.line(...unifiedDiff(p,
@@ -488,52 +537,59 @@ const diff: CommandSpec = {
   name: 'diff', summary: 'Compare the three trees against each other',
   syntax: 'git diff [--staged]',
   flags: [
-    { long: 'staged', arg: 'none' }, { long: 'cached', arg: 'none' }, { long: 'stat', arg: 'none' },
+    { long: 'staged', arg: 'none' }, { long: 'cached', arg: 'none' }, { long: 'stat', arg: 'none' }, { long: 'shortstat', arg: 'none' },
   ],
   concepts: ['three-trees', 'diff'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const head = headOid(repo);
     const staged = hasFlag(args, 'staged', 'cached');
+    const dashDashAt = args.raw.search(/\s--(\s|$)/);
+    const pathFilters = dashDashAt === -1
+      ? args.positionals.filter((x) => tryRevParse(repo, x) === null)
+      : args.raw.slice(dashDashAt).trim().split(/\s+/).slice(1);
+    const revArgs = args.positionals.filter((x) => tryRevParse(repo, x) !== null);
+    const wantStat = args.flags.stat !== undefined;
+    const wantShortstat = args.flags.shortstat !== undefined;
 
-    // IMP-034b: `git diff <rev> [<rev>]` compares trees, e.g. HEAD~1 HEAD.
-    const revArgs = args.positionals.filter((p) => tryRevParse(repo, p) !== null);
-    if (revArgs.length && !staged) {
-      const leftOid = revParse(repo, revArgs[0]);
-      const rightOid = revArgs[1] ? revParse(repo, revArgs[1]) : head;
-      if (!rightOid) throw E.noCommitsYet();
-      const left = flatTreeOfCommit(repo, leftOid);
-      const right = revArgs[1] ? flatTreeOfCommit(repo, rightOid) : worktreeFlat(repo);
+    interface Change { path: string; before: string; after: string }
+    const changes: Change[] = [];
+    const collect = (left: Record<string, Oid>, right: Record<string, Oid>, rightIsWorktree: boolean) => {
+      const tracked = new Set(Object.keys(indexFlat(repo.index)));
       for (const path of [...new Set([...Object.keys(left), ...Object.keys(right)])].sort()) {
-        if (left[path] === right[path]) continue;
-        if (!revArgs[1] && indexFlat(repo.index)[path] === undefined && left[path] === undefined) continue;
+        if (left[path] === right[path] || !pathMatches(path, pathFilters)) continue;
+        if (rightIsWorktree && !tracked.has(path) && left[path] === undefined) continue;
         const before = left[path] ? readBlob(repo, left[path]).content : '';
-        const after = revArgs[1]
-          ? (right[path] ? readBlob(repo, right[path]).content : '')
-          : (repo.worktree.files[path] ?? '');
-        out.line(...unifiedDiff(path, before, after).hunks);
+        const after = rightIsWorktree
+          ? (repo.worktree.files[path] ?? '')
+          : (right[path] ? readBlob(repo, right[path]).content : '');
+        changes.push({ path, before, after });
       }
-      return;
-    }
-
-    // The three-tree matrix: --staged is index vs HEAD, plain diff is worktree vs index.
-    const left = staged ? flatTreeOfCommit(repo, head) : indexFlat(repo.index);
-    const right = staged ? indexFlat(repo.index) : worktreeFlat(repo);
-    const tracked = new Set(Object.keys(indexFlat(repo.index)));
-
-    // The right side of an unstaged diff is the working tree, whose blobs are
-    // hashed but deliberately not stored, so read those from the file itself.
-    const contentAt = (side: 'left' | 'right', path: string): string => {
-      const oid = (side === 'left' ? left : right)[path];
-      if (oid === undefined) return '';
-      if (side === 'right' && !staged) return repo.worktree.files[path] ?? '';
-      return readBlob(repo, oid).content;
     };
 
-    for (const p of [...new Set([...Object.keys(left), ...Object.keys(right)])].sort()) {
-      if (!staged && !tracked.has(p)) continue; // untracked files are not part of `git diff`
-      if (left[p] === right[p]) continue;
-      out.line(...unifiedDiff(p, contentAt('left', p), contentAt('right', p)).hunks);
+    if (staged && revArgs.length) {
+      // IMP-069: `git diff --cached <rev>` compares <rev> against the index.
+      collect(flatTreeOfCommit(repo, revParse(repo, revArgs[0])), indexFlat(repo.index), false);
+    } else if (revArgs.length && !staged) {
+      // `git diff <rev>` (worktree vs rev, e.g. HEAD) or `git diff <a> <b>`.
+      const left = flatTreeOfCommit(repo, revParse(repo, revArgs[0]));
+      if (revArgs[1]) collect(left, flatTreeOfCommit(repo, revParse(repo, revArgs[1])), false);
+      else collect(left, worktreeFlat(repo), true);
+    } else {
+      // The three-tree matrix: --staged is index vs HEAD, plain diff is worktree vs index.
+      collect(
+        staged ? flatTreeOfCommit(repo, head) : indexFlat(repo.index),
+        staged ? indexFlat(repo.index) : worktreeFlat(repo),
+        !staged,
+      );
+    }
+
+    const diffs = changes.map((c) => unifiedDiff(c.path, c.before, c.after));
+    if (wantStat) out.line(...renderStat(diffs));
+    else if (wantShortstat) {
+      if (diffs.length) out.line(summaryLine({ files: diffs.length, insertions: diffs.reduce((n, d) => n + d.insertions, 0), deletions: diffs.reduce((n, d) => n + d.deletions, 0) }));
+    } else {
+      for (const d of diffs) out.line(...d.hunks);
     }
   },
 };

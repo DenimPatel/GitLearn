@@ -11,6 +11,7 @@ import { hasUnmerged, indexFromFlat, indexFlat, indexRemove, indexSet } from '..
 import { hardResetTo, writeFile, deleteFile, worktreeFlat, worktreePaths, ignored } from '../worktree';
 import { status } from '../status';
 import { revertCommit } from '../merge/apply';
+import { renderStat, unifiedDiff } from '../diff/unified';
 import { mergeTrees } from '../merge/mergeTrees';
 import { applyMergeResult, reportMerge } from './merging';
 import { signature } from '../clock';
@@ -74,6 +75,23 @@ const reset: CommandSpec = {
     const repo = requireRepo(world);
     const mode = args.flags.hard !== undefined ? 'hard' : args.flags.soft !== undefined ? 'soft' : 'mixed';
     const head = headOid(repo);
+
+    // IMP-084: `git reset <tree-ish> -- <path>...` unstages ONLY those paths,
+    // from that revision. (The old code treated this as a full mixed reset
+    // and silently unstaged everything else too.)
+    const dashDashAt = args.raw.search(/\s--(\s|$)/);
+    if (dashDashAt !== -1 && !hasFlag(args, 'soft', 'hard', 'mixed')) {
+      const revPart = args.raw.slice(0, dashDashAt).trim().split(/\s+/).slice(2)[0];
+      const paths = args.raw.slice(dashDashAt).trim().split(/\s+/).slice(1);
+      if (!paths.length) throw E.pathspecNotMatch('');
+      const fromTree = flatTreeOfCommit(repo, revPart ? revParse(repo, revPart) : head);
+      for (const pth of paths) {
+        if (fromTree[pth]) indexSet(repo.index, pth, fromTree[pth]);
+        else indexRemove(repo.index, pth);
+        out.event({ type: 'file-unstaged', path: pth });
+      }
+      return;
+    }
 
     // `git reset <paths>` is the old spelling of `git restore --staged`.
     const looksLikePaths = args.positionals.length > 0 &&
@@ -174,6 +192,19 @@ function finishRevert(
   (out.event as (e: unknown) => void)({ type: 'commit-created', oid, parents: head ? [head] : [] });
 }
 
+/** Minimal glob for clean -e: `*` within a segment, `**` across, `?`. */
+function globMatch(pattern: string, path: string): boolean {
+  let re = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === '*' && pattern[i + 1] === '*') { re += '.*'; i++; continue; }
+    if (c === '*') { re += '[^/]*'; continue; }
+    if (c === '?') { re += '[^/]'; continue; }
+    re += /[.+^${}()|[\]\\]/.test(c) ? '\\' + c : c;
+  }
+  return new RegExp(`^${re}$`).test(path);
+}
+
 const clean: CommandSpec = {
   name: 'clean', summary: 'Delete untracked files — the things restore cannot touch',
   syntax: 'git clean -n  |  git clean -f  |  git clean -fd',
@@ -183,6 +214,7 @@ const clean: CommandSpec = {
     { long: 'directories', short: 'd', arg: 'none' },
     { long: 'ignored', short: 'x', arg: 'none' },
     { long: 'ignored-only', short: 'X', arg: 'none' },
+    { long: 'exclude', short: 'e', arg: 'required' },
   ],
   concepts: ['untracked', 'undo', 'gitignore'],
   handler: ({ world, args, out }) => {
@@ -210,6 +242,13 @@ const clean: CommandSpec = {
       targets = targets.filter((p) => !p.includes('/'));
     }
     targets = [...new Set(targets)].sort();
+    // IMP-086: `git clean -e <pattern>` excludes matching paths.
+    const excludes = (args.flags.exclude as string[] | undefined) ?? [];
+    if (excludes.length) {
+      const { isIgnored: matchPatterns } = { isIgnored: (pth: string, pats: string[]) => pats.some((pat) => globMatch(pat, pth)) };
+      targets = targets.filter((t) => !matchPatterns(t, excludes));
+    }
+
     // IMP-023: `git clean -f <path>` only removes under that pathspec.
     if (args.positionals.length) {
       const specs = args.positionals.map((x) => x.replace(/\/$/, ''));
@@ -245,7 +284,10 @@ const reflog: CommandSpec = {
 const stash: CommandSpec = {
   name: 'stash', summary: 'Park uncommitted work so you can switch context',
   syntax: 'git stash  |  git stash pop  |  git stash list',
-  flags: [{ long: 'include-untracked', short: 'u', arg: 'none' }, { long: 'message', short: 'm', arg: 'required' }],
+  flags: [
+    { long: 'include-untracked', short: 'u', arg: 'none' }, { long: 'message', short: 'm', arg: 'required' },
+    { long: 'keep-index', short: 'k', arg: 'none' }, { long: 'all', short: 'a', arg: 'none' },
+  ],
   concepts: ['stash', 'three-trees'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
@@ -262,7 +304,8 @@ const stash: CommandSpec = {
       const idx = indexFlat(repo.index);
       const headTree = flatTreeOfCommit(repo, head);
       const dirty = [...new Set([...Object.keys(wt), ...Object.keys(idx), ...Object.keys(headTree)])]
-        .some((p) => headTree[p] !== wt[p] && (idx[p] !== undefined || headTree[p] !== undefined));
+        .some((p) => headTree[p] !== wt[p] && (idx[p] !== undefined || headTree[p] !== undefined))
+        || ((args.flags['include-untracked'] !== undefined || args.flags.all !== undefined) && status(repo).untracked.length > 0);
       if (!dirty) { out.line('No local changes to save'); return; }
 
       // A stash entry is a real commit whose tree is the dirty working tree, so
@@ -283,7 +326,21 @@ const stash: CommandSpec = {
         author: signature(repo), committer: signature(repo), message,
       });
       repo.stash.unshift({ oid, message });
+      const keepIndex = args.flags['keep-index'] !== undefined;
+      const stagedBefore = keepIndex ? indexFlat(repo.index) : null;
+      const includedUntracked = args.flags['include-untracked'] !== undefined || args.flags.all !== undefined
+        ? status(repo).untracked : [];
       hardResetTo(repo, head);
+      // IMP-085: -u really takes the untracked files WITH the stash.
+      for (const pth of includedUntracked) deleteFile(repo, pth);
+      if (keepIndex && stagedBefore) {
+        // --keep-index: the staged changes stay staged (and in the worktree).
+        repo.index = indexFromFlat({ ...flatTreeOfCommit(repo, head), ...stagedBefore });
+        for (const [pth, blobOid] of Object.entries(stagedBefore)) {
+          const blob = repo.objects[blobOid];
+          if (blob?.type === 'blob') writeFile(repo, pth, blob.content);
+        }
+      }
       out.line(`Saved working directory and index state ${message}`);
       out.event({ type: 'stash-pushed', oid });
       return;
@@ -335,6 +392,16 @@ const stash: CommandSpec = {
       const entry = repo.stash[idx];
       if (!entry) throw E.noStash();
       out.line(entry.message, `  (${entry.oid})`);
+      // IMP-085: `stash show` prints the diffstat against the stash's base.
+      const parent = readCommit(repo, entry.oid).parents[0] ?? null;
+      const before = flatTreeOfCommit(repo, parent);
+      const after = flatTreeOfCommit(repo, entry.oid);
+      const diffs = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+        .filter((pth) => before[pth] !== after[pth])
+        .map((pth) => unifiedDiff(pth,
+          before[pth] && repo.objects[before[pth]]?.type === 'blob' ? readBlob(repo, before[pth]).content : '',
+          after[pth] && repo.objects[after[pth]]?.type === 'blob' ? readBlob(repo, after[pth]).content : ''));
+      out.line(...renderStat(diffs));
       return;
     }
     if (sub === 'clear') { repo.stash = []; return; }

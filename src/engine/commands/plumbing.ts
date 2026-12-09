@@ -2,9 +2,12 @@ import { register, requireRepo, type CommandSpec } from '../registry';
 import { hashObject, prettyPrint, writeObject } from '../objects';
 import { revParse } from '../revparse';
 import { indexFlat, unmergedPaths } from '../gitIndex';
-import { flattenTree, treeOfCommit } from '../trees';
+import { flattenTree, treeOfCommit, writeTreeFromIndex } from '../trees';
+import { mergeBase } from '../merge/mergeBase';
+import { commitRange } from '../revparse';
+import { status } from '../status';
 import { E } from '../errors';
-import { HEAD, listBranches, listTags, resolveRefToOid } from '../refs';
+import { HEAD, currentBranchRef, deleteRef, listBranches, listTags, resolveRefToOid, updateRef, walkHistory } from '../refs';
 import { ignored } from '../worktree';
 
 /** Plumbing commands: the cheapest lessons on this model, because they make the
@@ -54,13 +57,26 @@ const hashObjectCmd: CommandSpec = {
 const lsFiles: CommandSpec = {
   name: 'ls-files', summary: 'Show the index, including conflict stages',
   syntax: 'git ls-files -s',
-  flags: [{ long: 'stage', short: 's', arg: 'none' }, { long: 'unmerged', short: 'u', arg: 'none' }],
+  flags: [
+    { long: 'stage', short: 's', arg: 'none' }, { long: 'unmerged', short: 'u', arg: 'none' },
+    { long: 'others', short: 'o', arg: 'none' }, { long: 'deleted', short: 'd', arg: 'none' },
+    { long: 'modified', short: 'm', arg: 'none' }, { long: 'exclude-standard', arg: 'none' },
+  ],
   concepts: ['index', 'merge-stages', 'conflict-resolution'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     if (args.flags.unmerged !== undefined) {
       for (const e of repo.index.entries.filter((x) => x.stage !== 0)) {
         out.line(`${e.mode} ${e.oid} ${e.stage}\t${e.path}`);
+      }
+      return;
+    }
+    if (args.flags.deleted !== undefined || args.flags.others !== undefined || args.flags.modified !== undefined) {
+      const report = status(repo);
+      if (args.flags.deleted !== undefined) for (const f of report.unstaged.filter((x) => x.state === 'deleted')) out.line(f.path);
+      if (args.flags.modified !== undefined) for (const f of report.unstaged.filter((x) => x.state === 'modified')) out.line(f.path);
+      if (args.flags.others !== undefined) {
+        for (const pth of report.untracked) out.line(pth);
       }
       return;
     }
@@ -144,4 +160,115 @@ const checkIgnore: CommandSpec = {
   },
 };
 
-register(catFile, hashObjectCmd, lsFiles, lsTree, revParseCmd, showRef, checkIgnore);
+const countObjects: CommandSpec = {
+  name: 'count-objects', summary: 'Count the objects in the database (how much history you really have)',
+  syntax: 'git count-objects -v',
+  flags: [{ long: 'verbose', short: 'v', arg: 'none' }],
+  concepts: ['object-database'],
+  handler: ({ world, args, out }) => {
+    const repo = requireRepo(world);
+    const all = Object.values(repo.objects);
+    if (args.flags.verbose === undefined) { out.line(String(all.length)); return; }
+    const by = (t: string) => all.filter((o) => o.type === t).length;
+    out.line(
+      `count: ${all.length}`,
+      `size: 0`,
+      `in-pack: 0`,
+      `packs: 0`,
+      `commits: ${by('commit')}`,
+      `trees: ${by('tree')}`,
+      `blobs: ${by('blob')}`,
+      `tags: ${by('tag')}`,
+      'size-pack: 0',
+      `prune-packable: 0`,
+      `garbage: 0`,
+      `size-garbage: 0`,
+    );
+  },
+};
+
+const updateRefCmd: CommandSpec = {
+  name: 'update-ref', summary: 'Move a ref by plumbing (what every porcelain does under the hood)',
+  syntax: 'git update-ref <ref> <newvalue> [<oldvalue>]  |  git update-ref -d <ref>',
+  flags: [{ long: 'delete', short: 'd', arg: 'none' }],
+  concepts: ['ref', 'plumbing'],
+  handler: ({ world, args, out }) => {
+    const repo = requireRepo(world);
+    const [ref, value, oldValue] = args.positionals;
+    if (!ref) throw E.shell('usage: git update-ref [-d] <ref> <newvalue> [<oldvalue>]');
+    const fullRef = ref === HEAD || ref.startsWith('refs/') ? ref : `refs/heads/${ref}`;
+    if (args.flags.delete !== undefined) {
+      if (!repo.refs[fullRef]) throw E.shell(`fatal: ${fullRef} does not exist`);
+      // The current branch cannot be deleted via update-ref either.
+      if (currentBranchRef(repo) === fullRef) throw E.shell(`fatal: cannot delete the current branch ${fullRef}`);
+      deleteRef(repo, fullRef);
+      out.event({ type: 'ref-deleted', ref: fullRef });
+      return;
+    }
+    if (!value) throw E.shell('usage: git update-ref <ref> <newvalue> [<oldvalue>]');
+    const target = revParse(repo, value);
+    const current = resolveRefToOid(repo, fullRef);
+    if (oldValue && current !== oldValue) {
+      throw E.shell(`fatal: ${fullRef} was expected to be ${oldValue} but is ${current ?? 'missing'} (refusing to race)`);
+    }
+    updateRef(repo, fullRef, target, `update-ref: ${value}`);
+    out.event({ type: 'ref-moved', ref: fullRef, from: current, to: target });
+  },
+};
+
+const revList: CommandSpec = {
+  name: 'rev-list', summary: 'List commits in a range (the engine under log)',
+  syntax: 'git rev-list [--count] <rev>  |  git rev-list <a>..<b>',
+  flags: [
+    { long: 'count', arg: 'none' }, { long: 'max-count', short: 'n', arg: 'required' },
+    { long: 'all', arg: 'none' },
+  ],
+  concepts: ['plumbing', 'history', 'dag'],
+  handler: ({ world, args, out }) => {
+    const repo = requireRepo(world);
+    let oids: import('../types').Oid[];
+    const range = args.positionals.find((x) => x.includes('..') && !x.includes('...'));
+    if (range) {
+      const [a, b] = range.split('..');
+      oids = commitRange(repo, a ? revParse(repo, a) : null, b ? revParse(repo, b) : revParse(repo, HEAD));
+    } else if (args.flags.all !== undefined) {
+      oids = walkHistory(repo, args.positionals.map((x) => revParse(repo, x)));
+    } else {
+      oids = args.positionals.flatMap((x) => commitRange(repo, null, revParse(repo, x)));
+    }
+    const max = (args.flags['max-count'] as string[] | undefined)?.[0];
+    if (max) oids = oids.slice(0, parseInt(max, 10));
+    if (args.flags.count !== undefined) { out.line(String(new Set(oids).size)); return; }
+    for (const oid of new Set(oids)) out.line(oid);
+  },
+};
+
+const mergeBaseCmd: CommandSpec = {
+  name: 'merge-base', summary: 'Print the best common ancestor of two commits',
+  syntax: 'git merge-base <a> <b>',
+  flags: [{ long: 'is-ancestor', arg: 'none' }],
+  concepts: ['merge-base', 'dag', 'plumbing'],
+  handler: ({ world, args, out }) => {
+    const repo = requireRepo(world);
+    const [a, b] = args.positionals;
+    if (!a || !b) throw E.shell('usage: git merge-base <commit> <commit>');
+    const base = mergeBase(repo, revParse(repo, a), revParse(repo, b));
+    if (args.flags['is-ancestor'] !== undefined) {
+      out.exit(base && base === revParse(repo, a) ? 0 : 1);
+      return;
+    }
+    if (!base) { out.exit(1); return; }
+    out.line(base);
+  },
+};
+
+const writeTree: CommandSpec = {
+  name: 'write-tree', summary: 'Write the index as a tree object and print its id (what commit does internally)',
+  syntax: 'git write-tree', flags: [], concepts: ['plumbing', 'tree', 'index'],
+  handler: ({ world, out }) => {
+    const repo = requireRepo(world);
+    out.line(writeTreeFromIndex(repo));
+  },
+};
+
+register(catFile, hashObjectCmd, lsFiles, lsTree, revParseCmd, showRef, checkIgnore, countObjects, updateRefCmd, revList, mergeBaseCmd, writeTree);

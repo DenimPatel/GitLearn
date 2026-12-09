@@ -15,6 +15,17 @@ export function applyCommit(
   return mergeTrees(repo, parent, onto, pick, ontoLabel, pickLabel);
 }
 
+/** IMP-097: cherry-pick/revert of a merge commit needs `-m <n>`: use the
+ *  n-th parent as the diff base (git's mainline option). */
+export function applyCommitMainline(
+  repo: Repository, onto: Oid, pick: Oid, mainline: number, ontoLabel: string, pickLabel: string,
+): TreeMergeResult {
+  const parents = readCommit(repo, pick).parents;
+  const parent = parents[mainline - 1] ?? null;
+  if (!parent && parents.length) throw new Error(`mainline parent ${mainline} does not exist`);
+  return mergeTrees(repo, parent, onto, pick, ontoLabel, pickLabel);
+}
+
 /** `git revert` is the same operation with base and theirs swapped: take the
  *  commit's parent as the incoming side, so its change is undone. */
 export function revertCommit(

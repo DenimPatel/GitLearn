@@ -131,12 +131,19 @@ export function renderStatus(repo: Repository): string[] {
   if (repo.operation.kind === 'merge') {
     out.push('', s.unmerged.length ? 'You have unmerged paths.' : 'All conflicts fixed but you are still merging.');
     out.push(s.unmerged.length
-      ? '  (fix conflicts and run "git commit")'
-      : '  (use "git commit" to conclude merge)');
+      ? '  (fix conflicts and run "git commit", or "git merge --abort" to give up)'
+      : '  (use "git commit"/"git merge --continue" to conclude, or "git merge --abort" to give up)');
   }
   if (repo.operation.kind === 'rebase') {
     const op = repo.operation;
     out.push('', `interactive rebase in progress; onto ${short(op.onto)}`);
+    out.push(`  (run "git rebase --continue" after resolving, "git rebase --skip" to drop a commit, or "git rebase --abort" to give up)`);
+  }
+  if (repo.operation.kind === 'cherry-pick') {
+    out.push('', 'You are cherry-picking a commit.', '  (run "git cherry-pick --continue" after resolving, or "git cherry-pick --abort" to give up)');
+  }
+  if (repo.operation.kind === 'revert') {
+    out.push('', 'You are reverting a commit.', '  (run "git revert --continue" after resolving, or "git revert --abort" to give up)');
   }
 
   if (s.unmerged.length) {

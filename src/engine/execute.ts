@@ -43,6 +43,9 @@ function friendlyError(err: Error): { lines: string[]; code: number } {
   if (msg.startsWith('not a tree:') || msg.startsWith('not a blob:')) {
     return { lines: [`fatal: ${msg.replace(/^(not a \w+): /, '')} is not a ${msg.split(':')[0].replace('not a ', '')} object`], code: 128 };
   }
+  if (msg.startsWith('mainline parent')) {
+    return { lines: [`fatal: ${msg} — use -m <n> with a parent number the commit actually has`], code: 128 };
+  }
   if (msg.startsWith('path-reserved:')) {
     return { lines: [`fatal: '${msg.slice('path-reserved:'.length)}' is not a usable path here ('__proto__', 'constructor' and 'prototype' are reserved names)`], code: 1 };
   }
