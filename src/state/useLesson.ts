@@ -132,10 +132,14 @@ export function useLesson(
   // step's history cleared. It deliberately does NOT clear progress — step ticks,
   // hints, or this lesson's prediction. The prediction is lesson-scoped
   // (IMP-242); only a full lesson replay (resetLesson) unlocks it.
+  // IMP-289: after completion there is no open step — stepStartWorld is the
+  // final snapshot, so rewinding would only clear the post-completion
+  // transcript. No-op then; Reset lesson (enterLesson) is the replay path.
   const resetStep = useCallback(() => {
+    if (stepIndexRef.current >= lesson.steps.length) return;
     resetWorld(stepStartWorld.current);
     stepHistoryRef.current = [];
-  }, [resetWorld]);
+  }, [resetWorld, lesson]);
 
   const resetLesson = useCallback(() => {
     // IMP-242: replaying the lesson from scratch may re-answer its

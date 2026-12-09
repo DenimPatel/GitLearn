@@ -235,6 +235,11 @@ function findPreviousButton(container: HTMLDivElement): HTMLButtonElement | unde
 function mountLessonPanel(over: {
   lessonIndex: number;
   onPrevious?: () => void;
+  lessonComplete?: boolean;
+  stepIndex?: number;
+  completedSteps?: string[];
+  onResetStep?: () => void;
+  onResetLesson?: () => void;
 }) {
   const lesson = LESSONS[over.lessonIndex];
   const previous = LESSONS[over.lessonIndex - 1] ?? null;
@@ -242,16 +247,16 @@ function mountLessonPanel(over: {
   return mount(
     <LessonPanel
       lesson={lesson}
-      stepIndex={0}
-      completedSteps={[]}
-      lessonComplete={false}
+      stepIndex={over.stepIndex ?? 0}
+      completedSteps={over.completedSteps ?? []}
+      lessonComplete={over.lessonComplete ?? false}
       hintLevel={0}
       lessonNumber={over.lessonIndex + 1}
       lessonTotal={LESSONS.length}
       onShowHint={() => {}}
       onFillCommand={() => {}}
-      onResetStep={() => {}}
-      onResetLesson={() => {}}
+      onResetStep={over.onResetStep ?? (() => {})}
+      onResetLesson={over.onResetLesson ?? (() => {})}
       onPrevious={onPrevious}
       hasPrevious={!!previous}
       previousTitle={previous?.title ?? null}
@@ -405,5 +410,115 @@ describe('Prediction lesson reset (IMP-242)', () => {
     expect(radios2[pred.answerIndex].disabled).toBe(true);
     expect(second.container.textContent).toContain('Right.');
     second.unmount();
+  });
+});
+
+/** IMP-289: after completion stepStartWorld is the final snapshot, so Reset
+ *  step would only restore that snapshot and clear the transcript while
+ *  doing nothing useful. Chosen behaviour (spec "absent/disabled"): Reset
+ *  step is ABSENT when lessonComplete (not merely disabled), Reset lesson
+ *  remains available, and the outro stays visible. Mid-lesson Reset step
+ *  two-click confirm is unchanged. */
+function findResetStepButton(container: HTMLDivElement): HTMLButtonElement | undefined {
+  return [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+    (b) => (b.textContent ?? '').trim() === 'Reset step'
+      || b.title === 'Undo back to the start of this step',
+  );
+}
+
+function findResetLessonButton(container: HTMLDivElement): HTMLButtonElement | undefined {
+  return [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+    (b) => (b.textContent ?? '').trim() === 'Reset lesson'
+      || b.title === 'Rebuild this lesson from scratch',
+  );
+}
+
+describe('LessonPanel Reset step after completion (IMP-289)', () => {
+  it('complete: Reset step is absent, Reset lesson remains available and focusable, outro visible', () => {
+    const onResetStep = vi.fn();
+    const onResetLesson = vi.fn();
+    const lesson = LESSONS[0];
+    if (!lesson.outro) throw new Error('need a lesson with an outro');
+    const { container, unmount } = mountLessonPanel({
+      lessonIndex: 0,
+      lessonComplete: true,
+      stepIndex: lesson.steps.length,
+      completedSteps: lesson.steps.map((s) => s.id),
+      onResetStep,
+      onResetLesson,
+    });
+    // Absent (hidden per spec) — no focusable/clickable Reset step control.
+    expect(findResetStepButton(container)).toBeUndefined();
+    expect(onResetStep).not.toHaveBeenCalled();
+    const resetLesson = findResetLessonButton(container);
+    expect(resetLesson).toBeDefined();
+    expect(resetLesson?.disabled).toBe(false);
+    act(() => { resetLesson?.focus(); });
+    expect(document.activeElement).toBe(resetLesson);
+    // Outro/completion box stays visible.
+    expect(container.textContent).toContain('Lesson complete');
+    expect(container.textContent).toContain(lesson.outro);
+    unmount();
+  });
+
+  it('mid-lesson: Reset step present, needs two clicks, then calls onResetStep once', () => {
+    const onResetStep = vi.fn();
+    const { container, unmount } = mountLessonPanel({ lessonIndex: 0, onResetStep });
+    const btn = findResetStepButton(container);
+    expect(btn).toBeDefined();
+    expect(btn?.disabled).toBe(false);
+    act(() => { btn?.click(); });
+    expect(onResetStep).not.toHaveBeenCalled();
+    const confirm = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => (b.textContent ?? '').trim() === 'Click again to confirm'
+        && b.title === 'Undo back to the start of this step');
+    expect(confirm).toBeDefined();
+    act(() => { confirm?.click(); });
+    expect(onResetStep).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it('confirm-then-complete: a pending Reset-step confirm is cleared and the button disappears on completion', () => {
+    const onResetStep = vi.fn();
+    const onResetLesson = vi.fn();
+    const lesson = LESSONS[0];
+    const panelEl = (lessonComplete: boolean) => (
+      <LessonPanel
+        lesson={lesson}
+        stepIndex={lessonComplete ? lesson.steps.length : 0}
+        completedSteps={lessonComplete ? lesson.steps.map((s) => s.id) : []}
+        lessonComplete={lessonComplete}
+        hintLevel={0}
+        lessonNumber={1}
+        lessonTotal={LESSONS.length}
+        onShowHint={() => {}}
+        onFillCommand={() => {}}
+        onResetStep={onResetStep}
+        onResetLesson={onResetLesson}
+        onPrevious={() => {}}
+        hasPrevious={false}
+        previousTitle={null}
+        onNext={() => {}}
+        hasNext
+        onPrediction={() => {}}
+      />
+    );
+    const { container, unmount, rerender } = mount(panelEl(false));
+    const first = findResetStepButton(container);
+    expect(first).toBeDefined();
+    act(() => { first?.click(); });
+    expect([...container.querySelectorAll('button')].some(
+      (b) => b.textContent?.trim() === 'Click again to confirm' && b.title === 'Undo back to the start of this step',
+    )).toBe(true);
+    // Learner completes the final step instead of confirming: Reset step
+    // must vanish and must not leak its confirm state onto Reset lesson.
+    rerender(panelEl(true));
+    expect(findResetStepButton(container)).toBeUndefined();
+    expect(onResetStep).not.toHaveBeenCalled();
+    const resetLesson = findResetLessonButton(container);
+    expect(resetLesson).toBeDefined();
+    expect(resetLesson?.textContent?.trim()).toBe('Reset lesson');
+    expect(container.textContent).toContain('Lesson complete');
+    unmount();
   });
 });

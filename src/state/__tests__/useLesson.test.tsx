@@ -104,4 +104,26 @@ describe('useLesson step-scoped history (IMP-206)', () => {
     runCommand(steps[1].suggested[1]);
     expect(stepIndex()).toBe(2);
   });
+
+  it('IMP-289: resetStep after completion is a no-op (world and transcript preserved)', () => {
+    const steps = api!.lesson.lesson.steps;
+    for (const step of steps) {
+      for (const cmd of step.suggested) runCommand(cmd);
+    }
+    expect(api!.lesson.lessonComplete).toBe(true);
+
+    // Post-completion experimentation adds transcript entries.
+    runCommand('git status');
+    const worldBefore = api!.engine.world;
+    const entriesBefore = api!.engine.entries.length;
+    expect(entriesBefore).toBeGreaterThan(0);
+
+    act(() => { api!.lesson.resetStep(); });
+
+    // Pre-fix this restored the final snapshot and cleared entries; the
+    // step-start world after completion is that final snapshot, so a
+    // post-completion reset-step must do nothing at all.
+    expect(api!.engine.world).toBe(worldBefore);
+    expect(api!.engine.entries.length).toBe(entriesBefore);
+  });
 });

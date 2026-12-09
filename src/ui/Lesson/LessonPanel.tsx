@@ -53,7 +53,7 @@ function LessonPanelImpl(props: Props) {
 
   useEffect(() => {
     setConfirmingReset(null);
-  }, [lesson.id, stepIndex]);
+  }, [lesson.id, stepIndex, lessonComplete]);
 
   useEffect(() => {
     // Keep the current step in view as steps complete, without yanking a
@@ -168,14 +168,19 @@ function LessonPanelImpl(props: Props) {
       </div>
 
       <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-3 py-2.5">
-        <Button size="sm" variant="subtle"
-          onClick={() => {
-            if (confirmingReset === 'step') { onResetStep(); setConfirmingReset(null); }
-            else setConfirmingReset('step');
-          }}
-          title="Undo back to the start of this step">
-          {confirmingReset === 'step' ? 'Click again to confirm' : 'Reset step'}
-        </Button>
+        {/* IMP-289: after completion stepStartWorld is the final snapshot, so
+            Reset step would only restore it and clear the transcript. Hide it
+            (absent, not focusable); Reset lesson is the post-completion action. */}
+        {!lessonComplete && (
+          <Button size="sm" variant="subtle"
+            onClick={() => {
+              if (confirmingReset === 'step') { onResetStep(); setConfirmingReset(null); }
+              else setConfirmingReset('step');
+            }}
+            title="Undo back to the start of this step">
+            {confirmingReset === 'step' ? 'Click again to confirm' : 'Reset step'}
+          </Button>
+        )}
         <Button size="sm" variant="subtle"
           onClick={() => {
             if (confirmingReset === 'lesson') { onResetLesson(); setConfirmingReset(null); }
