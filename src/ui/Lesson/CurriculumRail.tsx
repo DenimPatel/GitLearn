@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { CheckIcon } from '../primitives';
 import { MODULES } from '../../curriculum/lessons';
 import { MODULE_TITLES } from '../../curriculum/concepts';
@@ -12,6 +13,10 @@ export function CurriculumRail({ progress, currentId, onSelect, onOpenConceptMap
 }) {
   const summary = progressSummary(progress);
   let counter = 0;
+  const currentRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    currentRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [currentId]);
 
   return (
     <nav className="flex h-full min-h-0 flex-col" aria-label="Curriculum">
@@ -22,8 +27,10 @@ export function CurriculumRail({ progress, currentId, onSelect, onOpenConceptMap
             {summary.lessonsDone}/{summary.lessonsTotal}
           </span>
         </div>
-        <div className="h-1 overflow-hidden rounded-full bg-surface-raised">
-          <div className="h-full rounded-full bg-accent transition-all duration-500"
+        <div className="h-1.5 overflow-hidden rounded-full bg-surface-raised" role="progressbar"
+          aria-valuenow={summary.percent} aria-valuemin={0} aria-valuemax={100}
+          aria-label={`${summary.lessonsDone} of ${summary.lessonsTotal} lessons complete`}>
+          <div className="h-full rounded-full bg-accent transition-[width] duration-500 motion-reduce:transition-none"
             style={{ width: `${summary.percent}%` }} />
         </div>
         <button type="button" onClick={onOpenConceptMap}
@@ -35,7 +42,7 @@ export function CurriculumRail({ progress, currentId, onSelect, onOpenConceptMap
         </button>
       </div>
 
-      <div className="gl-scroll min-h-0 flex-1 overflow-y-auto px-2 py-2">
+      <div className="gl-scroll min-h-0 flex-1 overflow-y-auto px-2 py-2" tabIndex={0} aria-label="Lesson list">
         {MODULES.map((group) => (
           <div key={group.module} className="mb-3 last:mb-0">
             <h2 className="mb-1 px-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-fg-subtle">
@@ -50,7 +57,10 @@ export function CurriculumRail({ progress, currentId, onSelect, onOpenConceptMap
                 return (
                   <li key={lesson.id}>
                     <button type="button" onClick={() => onSelect(lesson.id)}
-                      className={`flex w-full items-start gap-2 rounded-md px-1.5 py-1.5 text-left text-[12px] leading-snug transition-colors ${
+                      ref={active ? currentRef : undefined}
+                      aria-current={active ? 'page' : undefined}
+                      aria-label={`${lesson.title}${done ? ' (completed)' : started ? ' (in progress)' : active ? ' (current lesson)' : ''}`}
+                      className={`flex min-h-[36px] w-full items-start gap-2 rounded-md px-1.5 py-2 text-left text-[12px] leading-snug transition-colors ${
                         active ? 'bg-accent/15 text-accent' : 'text-fg-muted hover:bg-surface-hover hover:text-fg'}`}>
                       <span className={`mt-[1px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full border font-mono text-[9px] ${
                         done ? 'border-success bg-success/20 text-success'
@@ -71,7 +81,7 @@ export function CurriculumRail({ progress, currentId, onSelect, onOpenConceptMap
 
       <div className="shrink-0 border-t border-border px-3 py-2">
         <button type="button" onClick={onReplayIntro}
-          className="text-[11px] text-fg-subtle transition-colors hover:text-fg-muted">
+          className="min-h-[28px] px-1 text-[12px] text-fg-subtle transition-colors hover:text-fg-muted">
           Replay intro
         </button>
       </div>

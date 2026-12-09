@@ -83,7 +83,7 @@ function RefLabel({ label, kind }: { label: string; kind: string }) {
     head: 'bg-accent text-[#04121f] border-accent font-semibold',
     branch: 'bg-accent/15 text-accent border-accent/50',
     tag: 'bg-warning/15 text-warning border-warning/50',
-    remote: 'bg-fg-subtle/10 text-fg-subtle border-fg-subtle/40',
+    remote: 'bg-surface-raised text-fg-muted border-border',
   };
   return (
     <span className={`gl-ref gl-pop shrink-0 whitespace-nowrap rounded-full border px-1.5 py-[1px] font-mono text-[10px] leading-4 ${styles[kind]}`}>
@@ -92,14 +92,20 @@ function RefLabel({ label, kind }: { label: string; kind: string }) {
   );
 }
 
-export function CommitGraph({ repo, dim = false, showHead = true, emptyLabel = 'No commits yet' }: {
-  repo: Repository; dim?: boolean; showHead?: boolean; emptyLabel?: string;
+export function CommitGraph({ repo, dim = false, showHead = true, emptyLabel = 'No commits yet', repoLabel = 'your repo' }: {
+  repo: Repository; dim?: boolean; showHead?: boolean; emptyLabel?: string; repoLabel?: string;
 }) {
+  void dim; // IMP-017: remote graph is no longer dimmed (contrast)
   const [selected, setSelected] = useState<Oid | null>(null);
   const { nodes, edges, order, height, width } = useMemo(() => layout(repo), [repo]);
 
   if (!order.length) {
-    return <p className="px-3 py-6 text-center text-[11px] italic text-fg-subtle">{emptyLabel}</p>;
+    return (
+      <p className="px-3 py-6 text-center text-[12px] leading-relaxed text-fg-muted">
+        {emptyLabel}
+        <span className="block text-[11px] text-fg-subtle">Commits will appear here as a graph, newest first.</span>
+      </p>
+    );
   }
 
   const head = headOid(repo);
@@ -121,7 +127,7 @@ export function CommitGraph({ repo, dim = false, showHead = true, emptyLabel = '
   };
 
   return (
-    <div className={`gl-scroll h-full overflow-auto ${dim ? 'opacity-70' : ''}`}>
+    <div className="gl-scroll h-full overflow-auto" tabIndex={0} aria-label={`Commit graph of ${repoLabel}`}>
       <div className="relative" style={{ height, minWidth: '100%' }}>
         <svg className="pointer-events-none absolute left-0 top-0" width={width} height={height} aria-hidden>
           {edges.map((e, i) => (
@@ -138,7 +144,9 @@ export function CommitGraph({ repo, dim = false, showHead = true, emptyLabel = '
             <div key={node.oid} className="absolute left-0 right-0" style={{ top: node.y - ROW / 2, height: ROW }}>
               <button type="button"
                 onClick={() => setSelected(isOpen ? null : node.oid)}
-                className="group flex h-full w-full items-center gap-2 rounded-md pr-2 text-left transition-colors hover:bg-surface-hover"
+                aria-expanded={isOpen}
+                aria-label={`${repoLabel}: commit ${short(node.oid)}, ${firstLine(commit.message)}${isHead ? ', HEAD' : ''}`}
+                className={`group flex h-full w-full items-center gap-2 rounded-md pr-2 text-left transition-colors hover:bg-surface-hover ${isOpen ? 'bg-surface-raised ring-1 ring-accent/50' : ''}`}
                 style={{ paddingLeft: width }}
                 title="Show this commit’s details">
                 <span className="shrink-0 font-mono text-[11px] text-fg-subtle">{short(node.oid)}</span>
@@ -167,6 +175,12 @@ export function CommitGraph({ repo, dim = false, showHead = true, emptyLabel = '
                   <Row k="author" v={`${commit.author.name} <${commit.author.email}>`} />
                   <Row k="date" v={relativeDate(commit.author.timestamp, repo.clock)} />
                   <p className="mt-1.5 whitespace-pre-wrap border-t border-border pt-1.5 text-fg">{commit.message}</p>
+                  <button type="button"
+                    onClick={() => { try { void navigator.clipboard?.writeText(node.oid); } catch { /* clipboard unavailable */ } }}
+                    className="mt-1.5 rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-fg-muted transition-colors hover:text-fg"
+                    aria-label={`Copy full commit hash ${node.oid}`}>
+                    Copy full hash
+                  </button>
                 </div>
               )}
             </div>
@@ -180,6 +194,6 @@ export function CommitGraph({ repo, dim = false, showHead = true, emptyLabel = '
 const Row = ({ k, v }: { k: string; v: string }) => (
   <div className="flex gap-2">
     <span className="w-12 shrink-0 text-fg-subtle">{k}</span>
-    <span className="truncate text-fg-muted">{v}</span>
+    <span className="truncate text-fg-muted" title={v}>{v}</span>
   </div>
 );

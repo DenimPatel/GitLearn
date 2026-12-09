@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Button, CheckIcon } from '../primitives';
 import { BIG_IDEAS, CONCEPTS, MODULE_TITLES, type ModuleId } from '../../curriculum/concepts';
 import { LESSONS } from '../../curriculum/lessons';
@@ -14,23 +15,25 @@ export function ConceptMap({ progress, onClose, onGoToLesson }: {
   onClose: () => void;
   onGoToLesson: (id: string) => void;
 }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { closeRef.current?.focus(); }, []);
   const states = conceptStates(progress);
   const summary = progressSummary(progress);
   const lessonFor = (conceptId: string) => LESSONS.find((l) => l.concepts.includes(conceptId));
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 sm:p-8"
-      role="dialog" aria-modal="true" aria-label="Concept map">
+      role="dialog" aria-modal="true" aria-labelledby="conceptmap-title">
       <div className="gl-enter w-full max-w-4xl rounded-xl border border-border bg-surface shadow-2xl">
         <header className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
           <div>
-            <h1 className="text-[17px] font-semibold text-fg">Everything there is to learn</h1>
+            <h2 className="text-[17px] font-semibold text-fg" id="conceptmap-title">Everything there is to learn</h2>
             <p className="mt-0.5 text-[12.5px] text-fg-muted">
               {summary.conceptsPracticed} of {summary.conceptsTotal} concepts practised —
               not just read about, but actually done.
             </p>
           </div>
-          <Button variant="ghost" size="sm" onClick={onClose}>Close</Button>
+          <Button variant="ghost" size="sm" onClick={onClose} buttonRef={closeRef}>Close</Button>
         </header>
 
         <div className="gl-scroll max-h-[70vh] overflow-y-auto px-5 py-4">
@@ -52,6 +55,7 @@ export function ConceptMap({ progress, onClose, onGoToLesson }: {
                     return (
                       <li key={concept.id}>
                         <button type="button"
+                          aria-label={`${concept.label}: ${state === 'practiced' ? 'practised in the simulator' : state === 'encountered' ? 'seen, not yet practised' : 'not yet covered'}`}
                           onClick={() => lesson && onGoToLesson(lesson.id)}
                           disabled={!lesson}
                           className="flex w-full items-start gap-2 rounded-lg border border-border bg-surface-raised px-2.5 py-1.5 text-left transition-colors hover:border-accent/40 hover:bg-surface-hover disabled:cursor-default">
@@ -69,7 +73,7 @@ export function ConceptMap({ progress, onClose, onGoToLesson }: {
                               {concept.label}
                             </span>
                             <span className="block text-[11px] leading-snug text-fg-subtle">{concept.blurb}</span>
-                            <span className="mt-0.5 block text-[10px] text-fg-subtle/70">
+                            <span className="mt-0.5 block text-[11px] text-fg-subtle">
                               {MODULE_TITLES[concept.module as ModuleId]}
                             </span>
                           </span>
@@ -83,7 +87,7 @@ export function ConceptMap({ progress, onClose, onGoToLesson }: {
           })}
         </div>
 
-        <footer className="flex items-center gap-3 border-t border-border px-5 py-3 text-[11.5px] text-fg-subtle">
+        <footer className="flex flex-wrap items-center gap-3 border-t border-border px-5 py-3 text-[11.5px] text-fg-subtle">
           <span className="flex items-center gap-1.5">
             <span className="h-3 w-3 rounded-full border border-success bg-success/20" /> practised
           </span>
@@ -93,7 +97,7 @@ export function ConceptMap({ progress, onClose, onGoToLesson }: {
           <span className="flex items-center gap-1.5">
             <span className="h-3 w-3 rounded-full border border-border" /> not yet
           </span>
-          <span className="ml-auto">Click any concept to jump to the lesson that teaches it.</span>
+          <span className="ml-auto">Click any concept to jump to its lesson. Field-guide concepts (worktrees, signing…) stay “seen” — this simulator doesn’t fake running them.</span>
         </footer>
       </div>
     </div>

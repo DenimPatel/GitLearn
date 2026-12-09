@@ -10,7 +10,7 @@ export function Card({ title, subtitle, right, children, className = '', bodyCla
         <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-3 py-2">
           <div className="min-w-0">
             <h2 className="truncate text-[11px] font-semibold uppercase tracking-[0.09em] text-fg-muted">{title}</h2>
-            {subtitle && <p className="truncate text-[11px] text-fg-subtle">{subtitle}</p>}
+            {subtitle && <p className="truncate text-[11px] text-fg-subtle" title={typeof subtitle === 'string' ? subtitle : undefined}>{subtitle}</p>}
           </div>
           {right}
         </header>
@@ -39,8 +39,9 @@ export function Badge({ children, tone = 'neutral', title }: {
   );
 }
 
-export function Button({ children, onClick, variant = 'ghost', size = 'md', disabled, title, className = '' }: {
-  children: ReactNode; onClick?: () => void; disabled?: boolean; title?: string; className?: string;
+export function Button({ children, onClick, variant = 'ghost', size = 'md', disabled, title, className = '', buttonRef, ...ariaProps }: {
+  children: ReactNode; onClick?: () => void; disabled?: boolean; title?: string; className?: string; buttonRef?: React.Ref<HTMLButtonElement>;
+  'aria-expanded'?: boolean; 'aria-haspopup'?: boolean; 'aria-controls'?: string; 'aria-label'?: string;
   variant?: 'primary' | 'ghost' | 'subtle'; size?: 'sm' | 'md';
 }) {
   const variants = {
@@ -49,16 +50,16 @@ export function Button({ children, onClick, variant = 'ghost', size = 'md', disa
     subtle: 'bg-transparent text-fg-muted border-transparent hover:bg-surface-hover hover:text-fg',
   };
   return (
-    <button type="button" onClick={onClick} disabled={disabled} title={title}
-      className={`inline-flex items-center gap-1.5 rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-40
-        ${size === 'sm' ? 'px-2 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'} ${variants[variant]} ${className}`}>
+    <button type="button" ref={buttonRef} onClick={onClick} disabled={disabled} title={title} {...ariaProps}
+      className={`inline-flex items-center gap-1.5 rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-60
+        ${size === 'sm' ? 'min-h-[28px] px-2 py-1 text-[11px]' : 'min-h-[32px] px-3 py-1.5 text-xs'} ${variants[variant]} ${className}`}>
       {children}
     </button>
   );
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <p className="px-3 py-4 text-center text-[11px] italic text-fg-subtle">{children}</p>;
+  return <p className="px-3 py-4 text-center text-[12px] leading-relaxed text-fg-muted">{children}</p>;
 }
 
 export function CheckIcon({ className = '' }: { className?: string }) {

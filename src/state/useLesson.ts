@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LESSONS, LESSONS_BY_ID, lessonIndex } from '../curriculum/lessons';
 import { runScenario } from '../curriculum/runScenario';
 import {
-  loadProgress, saveProgress, type Progress,
+  loadProgress, saveProgress, subscribeProgressSync, type Progress,
 } from '../curriculum/progress';
 import type { CheckContext } from '../curriculum/types';
 import type { CommandResult, World } from '../engine/types';
@@ -61,6 +61,9 @@ export function useLesson(
       return next;
     });
   }, [resetWorld]);
+
+  // IMP-051: pick up progress saved by another tab.
+  useEffect(() => subscribeProgressSync(() => setProgress(loadProgress())), []);
 
   // Build the first lesson's world on mount.
   const mounted = useRef(false);
@@ -148,10 +151,11 @@ export function useLesson(
       saveProgress(nextP);
       return nextP;
     }),
-    recordPrediction: (correct: boolean) => setProgress((p) => {
+    recordPrediction: (choice: number, correct: boolean) => setProgress((p) => {
       const nextP: Progress = {
         ...p,
         predictionsAnswered: { ...p.predictionsAnswered, [lesson.id]: correct },
+        predictionsChosen: { ...p.predictionsChosen, [lesson.id]: choice },
       };
       saveProgress(nextP);
       return nextP;

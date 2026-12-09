@@ -378,6 +378,17 @@ const show: CommandSpec = {
   syntax: 'git show <commit>', flags: [], concepts: ['commit-object', 'diff'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
+    // IMP-042: `git show HEAD~1:README.md` prints that revision's file.
+    const revPath = (args.positionals[0] ?? '').match(/^(.+):([^:]+)$/);
+    if (revPath && !/^[0-9a-f]{4,40}$/.test(revPath[1])) {
+      const at = tryRevParse(repo, revPath[1]);
+      if (at) {
+        const blob = flatTreeOfCommit(repo, at)[revPath[2]];
+        if (!blob) throw E.pathspecNotMatch(revPath[2]);
+        out.line(...readBlob(repo, blob).content.replace(/\n$/, '').split('\n'));
+        return;
+      }
+    }
     const oid = revParse(repo, args.positionals[0] ?? HEAD);
     const obj = readObject(repo, oid);
     if (!obj || obj.type !== 'commit') {

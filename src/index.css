@@ -7,3 +7,16 @@
 /* The app owns the viewport: no page-level scrolling, panels scroll internally. */
 html, body, #root { height: 100%; }
 body { margin: 0; overflow: hidden; }
+
+/* IMP-001: a designed keyboard focus ring everywhere (was: outline-none with
+   no replacement in several controls). */
+:focus-visible {
+  outline: 2px solid #79b8ff;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.gl-scroll:focus-visible { outline-offset: -2px; }
+input:focus-visible, textarea:focus-visible { outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}

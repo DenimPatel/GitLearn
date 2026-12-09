@@ -10,11 +10,11 @@ export default {
         'surface-raised': '#171d26',
         'surface-hover': '#1d242f',
         terminal: '#0a0d12',
-        border: '#262d38',
+        border: '#3d4a5f',
         // Foreground, by emphasis.
         fg: '#e2e8f0',
         'fg-muted': '#9aa7b8',
-        'fg-subtle': '#69758a',
+        'fg-subtle': '#93a3ba',
         // Semantic.
         accent: '#58a6ff',
         'accent-strong': '#79b8ff',

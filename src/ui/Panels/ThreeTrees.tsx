@@ -14,8 +14,9 @@ const STATE_STYLE: Record<string, string> = {
   conflict: 'border-danger text-danger gl-pulse',
 };
 
-function Column({ title, hint, files, tone }: {
-  title: string; hint: string; files: { name: string; state: string }[]; tone: string;
+function Column({ title, hint, files, tone, onFillCommand }: {
+  title: string; hint: string; files: { name: string; state: string; fill?: string }[]; tone: string;
+  onFillCommand?: (cmd: string) => void;
 }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -26,11 +27,19 @@ function Column({ title, hint, files, tone }: {
       <div className="gl-scroll min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
         {files.length === 0
           ? <p className="px-1 py-2 text-[10.5px] italic text-fg-subtle">empty</p>
-          : files.map((f) => (
+          : files.map((f) => onFillCommand && f.fill ? (
+            <button key={f.name} type="button"
+              onClick={() => onFillCommand(f.fill!)}
+              aria-label={`${f.name}, ${f.state}. Fill terminal with ${f.fill}`}
+              className={`gl-enter block w-full truncate rounded-md border bg-surface-raised px-1.5 py-1 text-left font-mono text-[11px] transition-colors hover:bg-surface-hover ${STATE_STYLE[f.state] ?? 'border-border text-fg-muted'}`}
+              title={`${f.name} — ${f.state} · fills: ${f.fill}`}>
+              {f.name}<span className="sr-only"> ({f.state})</span>
+            </button>
+          ) : (
             <div key={f.name}
               className={`gl-enter truncate rounded-md border bg-surface-raised px-1.5 py-1 font-mono text-[11px] ${STATE_STYLE[f.state] ?? 'border-border text-fg-muted'}`}
               title={`${f.name} — ${f.state}`}>
-              {f.name}
+              {f.name}<span className="sr-only"> ({f.state})</span>
             </div>
           ))}
       </div>
@@ -43,12 +52,17 @@ function Column({ title, hint, files, tone }: {
  * curriculum is explained as moving a file from one of these columns to the
  * next, so the picture has to be on screen while the command runs.
  */
-export function ThreeTrees({ world }: { world: World }) {
+export function ThreeTrees({ world, onFillCommand }: { world: World; onFillCommand?: (cmd: string) => void }) {
   const repo = world.local;
   if (!repo.initialized) {
     return (
       <Card title="Working directory">
-        <Empty>Not a repository yet — run <span className="font-mono text-accent">git init</span>.</Empty>
+        <Empty>
+          Not a repository yet.{' '}
+          {onFillCommand
+            ? <button type="button" onClick={() => onFillCommand('git init')} className="font-mono text-accent underline-offset-2 hover:underline">Fill: git init</button>
+            : <>run <span className="font-mono text-accent">git init</span></>}
+        </Empty>
       </Card>
     );
   }
@@ -59,21 +73,25 @@ export function ThreeTrees({ world }: { world: World }) {
     s.unstaged.find((f) => f.path === path)?.state
     ?? (s.untracked.includes(path) ? 'untracked' : 'clean');
 
-  const working = Object.keys(repo.worktree.files).sort().map((name) => ({
-    name,
-    state: conflicts.has(name) ? 'conflict'
+  const working = Object.keys(repo.worktree.files).sort().map((name) => {
+    const st = conflicts.has(name) ? 'conflict'
       : stateOf(name) === 'untracked' ? 'untracked'
       : stateOf(name) === 'modified' ? 'modified'
-      : 'committed',
-  }));
+      : 'committed';
+    return {
+      name, state: st,
+      fill: st === 'untracked' || st === 'modified' ? `git add ${name}` : `git show HEAD:${name}`,
+    };
+  });
 
   const staged = Object.keys(indexFlat(repo.index)).sort().map((name) => ({
     name,
     state: s.staged.some((f) => f.path === name) ? 'staged' : 'committed',
+    fill: `git restore --staged ${name}`,
   }));
 
   const head = Object.keys(flatTreeOfCommit(repo, headOid(repo))).sort()
-    .map((name) => ({ name, state: 'committed' }));
+    .map((name) => ({ name, state: 'committed', fill: `git show HEAD:${name}` }));
 
   return (
     <Card
@@ -84,11 +102,11 @@ export function ThreeTrees({ world }: { world: World }) {
         : s.clean ? <Badge tone="success">clean</Badge> : null}
       bodyClass="flex gap-2 p-2.5"
     >
-      <Column title="Working dir" hint="files you can edit" tone="text-warning" files={working} />
+      <Column title="Working dir" hint="files you can edit" tone="text-warning" files={working} onFillCommand={onFillCommand} />
       <Arrow label="git add" />
-      <Column title="Index" hint="your next commit" tone="text-success" files={staged} />
+      <Column title="Index" hint="your next commit" tone="text-success" files={staged} onFillCommand={onFillCommand} />
       <Arrow label="git commit" />
-      <Column title="HEAD" hint="last commit" tone="text-accent" files={head} />
+      <Column title="HEAD" hint="last commit" tone="text-accent" files={head} onFillCommand={onFillCommand} />
     </Card>
   );
 }
@@ -100,7 +118,7 @@ function Arrow({ label }: { label: string }) {
         <path d="M0 4h19M15 1l4 3-4 3" fill="none" stroke="currentColor" strokeWidth="1.2"
           strokeLinecap="round" strokeLinejoin="round" />
       </svg>
-      <span className="text-center font-mono text-[9px] leading-tight">{label}</span>
+      <span className="text-center font-mono text-[10px] leading-tight">{label}</span>
     </div>
   );
 }

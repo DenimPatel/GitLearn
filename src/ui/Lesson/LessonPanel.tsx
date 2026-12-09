@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Button, CheckIcon } from '../primitives';
 import { Markdown } from './Markdown';
 import { HintBlock, Prediction } from './Prediction';
@@ -19,17 +20,33 @@ interface Props {
   onResetLesson: () => void;
   onNext: () => void;
   hasNext: boolean;
-  onPrediction: (correct: boolean) => void;
+  onPrediction: (choice: number, correct: boolean) => void;
+  predictedChoice?: number;
 }
 
 export function LessonPanel(props: Props) {
   const {
     lesson, stepIndex, completedSteps, lessonComplete, hintLevel,
     lessonNumber, lessonTotal, onShowHint, onFillCommand, onResetStep,
-    onResetLesson, onNext, hasNext, onPrediction,
+    onResetLesson, onNext, hasNext, onPrediction, predictedChoice,
   } = props;
 
   const current = lesson.steps[stepIndex];
+  // IMP-016: destructive resets ask twice (one-click "Reset lesson" used to
+  // rebuild the world instantly, taking progress in this session with it).
+  const [confirmingReset, setConfirmingReset] = useState<'step' | 'lesson' | null>(null);
+  const activeStepRef = useRef<HTMLLIElement>(null);
+
+  useEffect(() => {
+    setConfirmingReset(null);
+  }, [lesson.id, stepIndex]);
+
+  useEffect(() => {
+    // Keep the current step in view as steps complete, without yanking a
+    // reader who is deliberately scrolled elsewhere in a hidden drawer copy.
+    const el = activeStepRef.current;
+    if (el && el.offsetParent !== null) el.scrollIntoView({ block: 'nearest' });
+  }, [stepIndex, lesson.id]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -37,14 +54,19 @@ export function LessonPanel(props: Props) {
         <p className="mb-1 text-[10px] uppercase tracking-[0.09em] text-fg-subtle">
           {MODULE_TITLES[lesson.module]} · {lessonNumber} of {lessonTotal}
         </p>
-        <h1 className="text-[16px] font-semibold leading-snug text-fg">{lesson.title}</h1>
+        <h2 className="text-[16px] font-semibold leading-snug text-fg">{lesson.title}</h2>
         <p className="mt-1 text-[12.5px] leading-snug text-accent">{lesson.idea}</p>
       </header>
 
-      <div className="gl-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3.5">
+      <div className="gl-scroll min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3.5" tabIndex={0}>
+        <p className="sr-only" role="status">
+          {lessonComplete
+            ? `Lesson complete: ${lesson.title}`
+            : current ? `Step ${stepIndex + 1} of ${lesson.steps.length}: ${current.goal}` : ''}
+        </p>
         <Markdown source={lesson.intro} />
 
-        {lesson.prediction && <Prediction data={lesson.prediction} onAnswer={onPrediction} />}
+        {lesson.prediction && <Prediction data={lesson.prediction} onAnswer={onPrediction} initialChoice={predictedChoice} />}
 
         <div>
           <h2 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.09em] text-fg-muted">
@@ -55,11 +77,12 @@ export function LessonPanel(props: Props) {
               const done = completedSteps.includes(step.id);
               const active = i === stepIndex && !lessonComplete;
               return (
-                <li key={step.id}
+                <li key={step.id} ref={active ? activeStepRef : undefined}
+                  aria-current={active ? 'step' : undefined}
                   className={`rounded-lg border px-2.5 py-2 transition-colors ${
                     active ? 'border-accent/50 bg-accent/[0.07]'
                       : done ? 'border-border bg-surface-raised/60'
-                      : 'border-border/60 bg-transparent opacity-55'}`}>
+                      : 'border-border bg-transparent'}`}>
                   <div className="flex items-start gap-2">
                     <span className={`mt-[3px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[9px] ${
                       done ? 'border-success bg-success/20 text-success'
@@ -67,10 +90,13 @@ export function LessonPanel(props: Props) {
                       {done ? <CheckIcon /> : i + 1}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className={`text-[12.5px] leading-snug ${done ? 'text-fg-subtle line-through' : 'text-fg'}`}>
+                      <p className={`text-[12.5px] leading-snug ${done ? 'text-fg-muted line-through' : 'text-fg'}`}>
                         {step.goal}
+                        <span className="sr-only">
+                          {done ? ' (completed)' : active ? ' (current step)' : ' (not started)'}
+                        </span>
                       </p>
-                      {active && step.detail && (
+                      {(active || done) && step.detail && (
                         <p className="mt-1 text-[11.5px] leading-relaxed text-fg-muted">{step.detail}</p>
                       )}
                     </div>
@@ -83,8 +109,9 @@ export function LessonPanel(props: Props) {
 
         {current && (
           <div className="space-y-2.5">
+            {current.suggested.length > 0 && (
             <div>
-              <h2 className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-fg-muted">
+              <h2 className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.09em] text-fg-muted">
                 Commands you might need
               </h2>
               <p className="mb-2 text-[11px] leading-snug text-fg-subtle">
@@ -100,6 +127,7 @@ export function LessonPanel(props: Props) {
                 ))}
               </div>
             </div>
+            )}
             <HintBlock hints={current.hints} level={hintLevel} onMore={onShowHint} />
           </div>
         )}
@@ -117,15 +145,29 @@ export function LessonPanel(props: Props) {
         )}
       </div>
 
-      <footer className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-2.5">
-        <Button size="sm" variant="subtle" onClick={onResetStep} title="Undo back to the start of this step">
-          Reset step
+      <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-3 py-2.5">
+        <Button size="sm" variant="subtle"
+          onClick={() => {
+            if (confirmingReset === 'step') { onResetStep(); setConfirmingReset(null); }
+            else setConfirmingReset('step');
+          }}
+          title="Undo back to the start of this step">
+          {confirmingReset === 'step' ? 'Click again to confirm' : 'Reset step'}
         </Button>
-        <Button size="sm" variant="subtle" onClick={onResetLesson} title="Rebuild this lesson from scratch">
-          Reset lesson
+        <Button size="sm" variant="subtle"
+          onClick={() => {
+            if (confirmingReset === 'lesson') { onResetLesson(); setConfirmingReset(null); }
+            else setConfirmingReset('lesson');
+          }}
+          title="Rebuild this lesson from scratch">
+          {confirmingReset === 'lesson' ? 'Click again to confirm' : 'Reset lesson'}
         </Button>
+        <span className="basis-full text-[11px] text-fg-subtle sm:basis-auto">
+          {confirmingReset ? 'This rebuilds the lesson world. Your saved progress ticks stay saved.' : ''}
+        </span>
         <Button size="sm" variant={lessonComplete ? 'primary' : 'ghost'} onClick={onNext}
-          disabled={!hasNext} className="ml-auto">
+          disabled={!hasNext} className="ml-auto"
+          title={hasNext ? 'Go to the next lesson' : 'This is the last lesson'}>
           Next lesson →
         </Button>
       </footer>

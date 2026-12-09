@@ -54,6 +54,11 @@
 /* Markdown-ish prose rendered from lesson text. */
 .gl-prose p { margin: 0 0 0.85em; }
 .gl-prose ul, .gl-prose ol { margin: 0 0 0.85em 1.15em; }
+.gl-prose ul { list-style: disc; }
+.gl-prose ol { list-style: decimal; }
+.gl-prose h3, .gl-prose h4 { color: #e6edf3; font-weight: 600; margin: 0 0 0.5em; }
+.gl-prose h3 { font-size: 1.02em; }
+.gl-prose h4 { font-size: 0.98em; }
 .gl-prose li { margin-bottom: 0.3em; }
 .gl-prose code {
   font-family: 'Fira Code', monospace;

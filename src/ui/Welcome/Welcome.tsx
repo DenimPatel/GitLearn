@@ -19,7 +19,8 @@ export function Welcome({ onStart }: { onStart: () => void }) {
 
   /** Beats advance on *any* command, never only the suggested one: nobody may
    *  get stuck on the welcome screen for typing something else. */
-  const commandsRun = engine.entries.length;
+  // `clear` wipes the transcript; counting entries would regress the beat.
+  const commandsRun = engine.entries.filter((e) => e.command !== 'clear' && e.command !== 'reset').length;
   const beat = Math.min(commandsRun, 2);
 
   const prompts = [
@@ -28,8 +29,8 @@ export function Welcome({ onStart }: { onStart: () => void }) {
   ] as const;
 
   return (
-    <div className="gl-scroll h-screen overflow-y-auto bg-bg text-fg">
-      <div className="mx-auto flex min-h-screen w-full max-w-[36rem] flex-col justify-center gap-6 px-5 py-10">
+    <div className="gl-scroll h-dvh overflow-y-auto bg-bg text-fg">
+      <div className="mx-auto flex min-h-dvh w-full max-w-[36rem] flex-col justify-center gap-6 px-5 py-10">
         <div>
           <div className="mb-5 flex items-center gap-2 text-accent">
             <BranchIcon />
@@ -58,13 +59,15 @@ export function Welcome({ onStart }: { onStart: () => void }) {
 
           {beat < 2 && (
             <button type="button" onClick={() => setDraft(prompts[beat].chip)}
-              className="mb-2 rounded-md border border-accent/40 bg-accent/10 px-2 py-1 font-mono text-[11.5px] text-accent transition-colors hover:bg-accent/20">
+              aria-label={`Fill the terminal with ${prompts[beat].chip} — you still press Enter`}
+              className="mb-2 min-h-[32px] rounded-md border border-accent/40 bg-accent/10 px-2.5 py-1 font-mono text-[12px] text-accent transition-colors hover:bg-accent/20">
               {prompts[beat].chip}
             </button>
           )}
 
           <Card className="h-[13rem]" bodyClass="overflow-hidden rounded-xl">
             <Terminal
+              autoFocus
               entries={engine.entries}
               prompt={engine.prompt}
               world={engine.world}

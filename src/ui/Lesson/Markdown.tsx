@@ -8,8 +8,11 @@ export function Markdown({ source }: { source: string }) {
   return <div className="gl-prose text-[13px] leading-relaxed text-fg-muted" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
+// IMP-012: quotes too — lesson text is trusted today, but escaping must not
+// depend on that staying true.
 const escapeHtml = (s: string) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 const inline = (s: string) =>
   escapeHtml(s)
@@ -44,8 +47,9 @@ function render(source: string): string {
         i++;
       }
       const [header, ...body] = rows;
+      if (!header) { i++; continue; }
       out.push(
-        '<table><thead><tr>' + header.map((h) => `<th>${inline(h)}</th>`).join('') + '</tr></thead><tbody>' +
+        '<table><thead><tr>' + header.map((h) => `<th scope="col">${inline(h)}</th>`).join('') + '</tr></thead><tbody>' +
         body.map((r) => '<tr>' + r.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>').join('') +
         '</tbody></table>',
       );
@@ -77,12 +81,21 @@ function render(source: string): string {
       continue;
     }
 
+    const heading = line.match(/^(#{1,4})\s+(.*)$/);
+    if (heading) {
+      const level = Math.min(heading[1].length + 2, 6); // # → h3 inside a lesson card
+      out.push(`<h${level}>${inline(heading[2])}</h${level}>`);
+      i++;
+      continue;
+    }
+
     if (line.trim() === '') { i++; continue; }
 
 
     const para: string[] = [];
     while (i < lines.length && lines[i].trim() !== '' && !lines[i].startsWith('```')
       && !lines[i].startsWith('|') && !lines[i].startsWith('> ')
+      && !/^#{1,4}\s/.test(lines[i])
       && !isListItem(lines[i])) {
       para.push(lines[i++]);
     }
