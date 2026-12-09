@@ -6,7 +6,7 @@ import {
 } from '../../engine/refs';
 import { colorForLane } from '../../design/tokens';
 import { relativeDate } from '../../engine/clock';
-import type { Oid, Repository } from '../../engine/types';
+import type { GitObject, Oid, Repository } from '../../engine/types';
 
 const ROW = 46;
 const LANE = 26;
@@ -15,15 +15,53 @@ const LEFT = 18;
 interface Node { oid: Oid; x: number; y: number; lane: number; color: string }
 
 /**
+ * IMP-228: follows annotated tag objects to the commit they name. Lightweight
+ * refs already point straight at a commit; annotated refs point at tag
+ * objects, which may chain (tag-of-tag). Returns null for missing objects,
+ * non-commit targets (blob/tree), and cycles — such refs invent no label
+ * and no graph tip.
+ */
+function derefToCommit(repo: Repository, oid: Oid): Oid | null {
+  const seen = new Set<Oid>();
+  let cur: Oid | undefined = oid;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const obj: GitObject | undefined = repo.objects[cur];
+    if (!obj) return null;
+    if (obj.type === 'commit') return cur;
+    if (obj.type !== 'tag') return null;
+    cur = obj.object;
+  }
+  return null;
+}
+
+/**
  * Lays history out as a DAG: newest at the top, one lane per concurrent line of
  * work. Lanes are assigned by walking each tip's first-parent chain, and a lane
  * is released once its line merges — so a long-finished branch stops reserving
  * horizontal space, which the old fixed branch-index layout never did.
  */
 function layout(repo: Repository) {
-  const tips = Object.entries(repo.refs)
-    .filter(([n, r]) => n !== 'HEAD' && r.kind === 'direct' && repo.objects[r.target]?.type === 'commit')
-    .map(([n, r]) => ({ name: n, oid: (r as { target: Oid }).target }));
+  // One pass over the refs: peel each direct ref to its commit once, collecting
+  // both the graph tips and the per-commit ref labels. Building labelsByOid
+  // here (once per render model, alongside the layout memo) replaces the old
+  // per-row scan of every ref — rows now just look their entry up.
+  const tips: { name: string; oid: Oid }[] = [];
+  const labelsByOid = new Map<Oid, { label: string; kind: string }[]>();
+  for (const [name, ref] of Object.entries(repo.refs)) {
+    if (name === 'HEAD' || ref.kind !== 'direct') continue;
+    const oid = derefToCommit(repo, ref.target);
+    if (!oid) continue;
+    tips.push({ name, oid });
+    const kind = name.startsWith(headsPrefix) ? 'branch'
+      : name.startsWith(tagsPrefix) ? 'tag'
+      : name.startsWith(remotesPrefix) ? 'remote' : null;
+    if (!kind) continue;
+    const entry = { label: shortenRef(name), kind };
+    const list = labelsByOid.get(oid);
+    if (list) list.push(entry);
+    else labelsByOid.set(oid, [entry]);
+  }
 
   const head = headOid(repo);
   if (head && !tips.some((t) => t.oid === head)) tips.push({ name: 'HEAD', oid: head });
@@ -72,7 +110,7 @@ function layout(repo: Repository) {
   }
 
   const laneCount = Math.max(1, nextLane);
-  return { nodes, edges, byOid, order, height: order.length * ROW, width: LEFT + laneCount * LANE + 10 };
+  return { nodes, edges, byOid, order, height: order.length * ROW, width: LEFT + laneCount * LANE + 10, labelsByOid };
 }
 
 const edgePath = (from: Node, to: Node): string =>
@@ -99,7 +137,7 @@ function CommitGraphImpl({ repo, dim = false, showHead = true, emptyLabel = 'No 
 }) {
   void dim; // IMP-017: remote graph is no longer dimmed (contrast)
   const [selected, setSelected] = useState<Oid | null>(null);
-  const { nodes, edges, order, height, width } = useMemo(() => layout(repo), [repo]);
+  const { nodes, edges, order, height, width, labelsByOid } = useMemo(() => layout(repo), [repo]);
 
   if (!order.length) {
     return (
@@ -117,13 +155,10 @@ function CommitGraphImpl({ repo, dim = false, showHead = true, emptyLabel = 'No 
   const labelsFor = (oid: Oid) => {
     const out: { label: string; kind: string }[] = [];
     if (showHead && head === oid) out.push({ label: detached ? 'HEAD (detached)' : `HEAD → ${branch}`, kind: 'head' });
-    for (const [name, ref] of Object.entries(repo.refs)) {
-      if (name === 'HEAD' || ref.kind !== 'direct' || ref.target !== oid) continue;
-      const shortName = shortenRef(name);
-      if (name.startsWith(headsPrefix)) {
-        if (!(showHead && head === oid && !detached && shortName === branch)) out.push({ label: shortName, kind: 'branch' });
-      } else if (name.startsWith(tagsPrefix)) out.push({ label: shortName, kind: 'tag' });
-      else if (name.startsWith(remotesPrefix)) out.push({ label: shortName, kind: 'remote' });
+    for (const entry of labelsByOid.get(oid) ?? []) {
+      // The current branch is already named by the HEAD label above.
+      if (entry.kind === 'branch' && showHead && head === oid && !detached && entry.label === branch) continue;
+      out.push(entry);
     }
     return out;
   };

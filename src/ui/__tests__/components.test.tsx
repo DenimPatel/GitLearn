@@ -8,6 +8,10 @@ import { LessonPanel } from '../Lesson/LessonPanel';
 import { Markdown } from '../Lesson/Markdown';
 import { ThreeTrees } from '../Panels/ThreeTrees';
 import { Welcome } from '../Welcome/Welcome';
+import { CommitGraph } from '../Graph/CommitGraph';
+import { writeObject } from '../../engine/objects';
+import { signature } from '../../engine/clock';
+import { tagRef } from '../../engine/refs';
 import App from '../../App';
 import { LESSONS } from '../../curriculum/lessons';
 import { runScenario } from '../../curriculum/runScenario';
@@ -756,6 +760,139 @@ describe('App CommandPalette keyboard/backdrop (IMP-227)', () => {
     expect(filterInput(container)).toBeNull();
     const term = container.querySelector<HTMLInputElement>('#gl-terminal-input');
     expect(term?.value).toBe(expected);
+    unmount();
+  });
+});
+
+/** IMP-228: annotated tag refs point at tag objects, not commits, so their
+ *  labels (and, when a tag is the only ref, their commit rows) must come from
+ *  dereferencing the tag object to its target commit. Lightweight tags and
+ *  branch/HEAD/remote labels keep their existing rendering. */
+describe('CommitGraph annotated tag labels (IMP-228)', () => {
+  function run(world: World, cmds: string[]): World {
+    let w = world;
+    for (const cmd of cmds) {
+      const res = execute(w, cmd);
+      expect(res.exitCode, cmd).toBe(0);
+      w = res.world;
+    }
+    return w;
+  }
+
+  function rowFor(container: HTMLDivElement, message: string): string {
+    const row = [...container.querySelectorAll<HTMLButtonElement>('[data-graph-row]')]
+      .find((b) => (b.textContent ?? '').includes(message));
+    expect(row, `row for "${message}"`).toBeDefined();
+    return row?.textContent ?? '';
+  }
+
+  const occurrences = (text: string, needle: string) => text.split(needle).length - 1;
+
+  it('annotated and lightweight tags render on their target commits; non-tag refs unchanged', () => {
+    const world = run(runScenario('small-history'), [
+      'git tag -a v1.0 -m "Release 1" HEAD~2',
+      'git tag v0.9 HEAD~2',
+      'git tag -a v1.1 -m "Release 1.1" HEAD~1',
+      'git branch feature HEAD~1',
+      'git tag v-head HEAD',
+    ]);
+    const { container, unmount } = mount(<CommitGraph repo={world.local} repoLabel="your repo" />);
+
+    const oldest = rowFor(container, 'Initial commit');
+    expect(oldest).toContain('⌂ v1.0');
+    expect(oldest).toContain('⌂ v0.9');
+    // Insertion order preserved (v1.0 created before v0.9), no duplication.
+    expect(oldest.indexOf('v1.0')).toBeLessThan(oldest.indexOf('v0.9'));
+
+    const middle = rowFor(container, 'Add app.js');
+    expect(middle).toContain('⌂ v1.1');
+    expect(middle).toContain('feature');
+    expect(middle.indexOf('v1.1')).toBeLessThan(middle.indexOf('feature'));
+    expect(middle).not.toContain('v1.0');
+
+    const head = rowFor(container, 'Update app.js');
+    expect(head).toContain('HEAD → main');
+    expect(head).toContain('⌂ v-head');
+    expect(head).not.toContain('v1.1');
+    // Current branch is folded into the HEAD label, not repeated as a branch label.
+    expect(occurrences(head, 'main')).toBe(1);
+
+    // Each tag appears exactly once in the whole graph.
+    const all = container.textContent ?? '';
+    for (const name of ['v1.0', 'v0.9', 'v1.1', 'v-head']) {
+      expect(occurrences(all, name), name).toBe(1);
+    }
+    unmount();
+  });
+
+  it('an annotated tag that is the only ref to a commit still surfaces that commit row', () => {
+    const world = run(runScenario('small-history'), [
+      'git switch -c feature',
+      'echo "feature" > feature.txt',
+      'git add feature.txt',
+      'git commit -m "Feature work"',
+      'git tag -a v-only -m "Only on feature" HEAD',
+      'git switch main',
+      'git branch -D feature',
+    ]);
+    const { container, unmount } = mount(<CommitGraph repo={world.local} repoLabel="your repo" />);
+    // 3 main commits + the feature commit reachable only via the annotated tag.
+    expect(container.querySelectorAll('[data-graph-row]').length).toBe(4);
+    const feature = rowFor(container, 'Feature work');
+    expect(feature).toContain('⌂ v-only');
+    expect(rowFor(container, 'Update app.js')).not.toContain('v-only');
+    unmount();
+  });
+
+  it('tag-of-tag labels peel to the commit; non-commit and cyclic tag targets render nothing and do not hang', () => {
+    // execute() freezes its result world, so seed a JSON-cloned mutable copy.
+    const world = JSON.parse(JSON.stringify(runScenario('small-history'))) as World;
+    const repo = world.local;
+    const mainRef = repo.refs['refs/heads/main'];
+    if (!mainRef || mainRef.kind !== 'direct') throw new Error('main ref missing');
+    const target = mainRef.target; // HEAD commit: "Update app.js"
+
+    // Seeded (engine commands peel to a commit, so they cannot build this):
+    // outer -> inner (tag object) -> commit.
+    const innerOid = writeObject(repo, {
+      type: 'tag', object: target, objectType: 'commit', tag: 'inner',
+      tagger: signature(repo), message: 'inner',
+    });
+    const outerOid = writeObject(repo, {
+      type: 'tag', object: innerOid, objectType: 'commit', tag: 'outer',
+      tagger: signature(repo), message: 'outer',
+    });
+    repo.refs[tagRef('outer')] = { kind: 'direct', target: outerOid };
+    repo.refs[tagRef('inner')] = { kind: 'direct', target: innerOid };
+
+    // Annotated tag pointing at a blob (non-commit): no label, no row.
+    const blobOid = writeObject(repo, { type: 'blob', content: 'not a commit' });
+    const blobTagOid = writeObject(repo, {
+      type: 'tag', object: blobOid, objectType: 'commit', tag: 'blobtag',
+      tagger: signature(repo), message: 'blob tag',
+    });
+    repo.refs[tagRef('blobtag')] = { kind: 'direct', target: blobTagOid };
+
+    // Cyclic tag objects: dereferencing must terminate and render nothing.
+    const aOid = 'a'.repeat(40);
+    const bOid = 'b'.repeat(40);
+    const tagger = signature(repo);
+    repo.objects[aOid] = {
+      type: 'tag', oid: aOid, object: bOid, objectType: 'commit', tag: 'cycle-a', tagger, message: 'a',
+    };
+    repo.objects[bOid] = {
+      type: 'tag', oid: bOid, object: aOid, objectType: 'commit', tag: 'cycle-b', tagger, message: 'b',
+    };
+    repo.refs[tagRef('cycle')] = { kind: 'direct', target: aOid };
+
+    const { container, unmount } = mount(<CommitGraph repo={world.local} repoLabel="your repo" />);
+    expect(container.querySelectorAll('[data-graph-row]').length).toBe(3);
+    const head = rowFor(container, 'Update app.js');
+    expect(head).toContain('⌂ outer');
+    expect(head).toContain('⌂ inner');
+    const all = container.textContent ?? '';
+    expect(all).not.toContain('blobtag');
+    expect(all).not.toContain('cycle');
     unmount();
   });
 });
