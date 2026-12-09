@@ -24,7 +24,11 @@ reflog recovery, and `git clean` for what was never tracked), branching, real
 merge conflicts, rebase and cherry-pick, `commit --fixup` with
 `rebase --autosquash`, stash and tags, configuration and aliases, remotes,
 fetch-vs-pull, rejected pushes and `--force-with-lease`, and the GitHub
-pull-request workflow with all three landing strategies.
+pull-request workflow with all three landing strategies, plus the working
+craft the lessons above assume: `git mv`/`git rm` (and `--cached`), partial
+staging with `git add -p`, amending the forgot-to-add file, recovering old
+file versions with `rev:path` and `restore --source`, and driving a
+conflicted merge through abort → resolve → `merge --continue`.
 
 Then it goes further: **investigating history** (`blame`, the pickaxe,
 `describe`, `shortlog`, `fsck` and a real `bisect`), **teamwork** (commit-message
@@ -65,9 +69,17 @@ three-way merges are distinguished. Nothing is faked.
 ```bash
 npm install
 npm run dev      # http://localhost:5173/GitLearn/
-npm test         # engine + curriculum tests (see below for counts)
+npm test         # engine + curriculum tests
+npm run typecheck
+npm run check    # npm test && npm run build
 npm run build    # type-check and build to dist/
 ```
+
+In the terminal: `git help` lists every command, `git <command> -h` shows
+one command's usage, Tab completes commands/branches/paths, ↑ recalls
+history, and `clear` empties the pane. File rows in the three-trees panel,
+refs in the Inspector, and lesson command chips fill the terminal — you
+still press Enter.
 
 ## Layout
 
@@ -95,6 +107,9 @@ and the simulator independently verifiable.
   same engine the learner drives.
 - **Commands** are registered in `src/engine/commands/`; each declares its flags,
   its summary and the concepts it exercises.
+- **Checks**: run `npm run check` before pushing. CI does the same on every
+  pull request, plus a production-dependency audit. See `SECURITY.md` for the
+  threat model (no server, no accounts; progress lives in localStorage).
 
 Non-goals, deliberately: packfiles and compression, real networking, submodules
 and Git LFS (separate object stores), sparse-checkout and partial-clone
