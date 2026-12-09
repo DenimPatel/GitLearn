@@ -364,7 +364,7 @@ remove, and removes nothing.`,
         detail: 'notes.txt is untracked. debug.log does not even appear — .gitignore hides it.',
         suggested: ['git status'],
         hints: ['`git status`.'],
-        check: c.hasUntracked('notes.txt'),
+        check: c.all(c.hasUntracked('notes.txt'), c.ranCommand(/^git status/)),
       },
       {
         id: 'restore-fails',

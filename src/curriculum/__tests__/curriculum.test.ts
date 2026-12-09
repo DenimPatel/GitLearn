@@ -100,27 +100,14 @@ describe('IMP-207 step checks are false at step entry', () => {
    * (empty step history, no last command/result), so any first command in
    * the step advances them without the taught action. Each entry was
    * verified empirically by evaluating the check at entry over the replay
-   * progression (reports/impl-IMP-207.md). IMP-208 repairs the first six
-   * entries (teamwork rebase, undo clean, merge-no-ff prep, bisect tests)
-   * and empties them; the remaining genuine entries need a follow-up repair
+   * progression (reports/impl-IMP-207.md). IMP-208 repaired its six groups
+   * (teamwork rebase ×2, undo clean status, merge-no-ff prep, bisect tests ×2);
+   * their entries are removed. The remaining genuine entries need a follow-up repair
    * beyond IMP-208's current scope. boss-level/resume is a replay artifact
    * (see its entry below), not a live defect or a repair target. A stale entry (step no longer entry-true, or
    * unknown) fails this test, so repaired steps must be removed from here.
    */
   const ENTRY_TRUE_AT_ENTRY: Record<string, string> = {
-    // IMP-208 scope:
-    'the-push-you-have-to-force/rebase':
-      "check is onBranch('add-login') and feature-needs-rebase ends on add-login, so it is true before `git rebase main`",
-    'force-with-lease/rebase':
-      "same check and scenario as the-push-you-have-to-force/rebase: true before `git rebase main`",
-    'cleaning-untracked/status':
-      "check is hasUntracked('notes.txt') and untracked-mess starts with notes.txt untracked, so it is true before `git status`",
-    'merge-no-ff/prep':
-      "check is onBranch('main') and two-branches starts on main, so it is true before the switch/commit/switch-back sequence",
-    'finding-with-bisect/first-test':
-      "check is fileContains('app.txt', 'OK'); the start step's bisect checkout already landed on an OK midpoint before this step marks anything",
-    'finding-with-bisect/second-test':
-      "check is fileContains('app.txt', 'OK'); the checkout after the first mark already shows OK before this step tests and marks",
     // Beyond IMP-208's current scope (follow-up repair needed):
     'restore-staged/stage':
       "check staged('app.js') only tests index presence; small-history's index already contains the tracked, clean app.js, so it is true before the edit/add",

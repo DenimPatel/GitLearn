@@ -62,6 +62,13 @@ export const branchesDiverged = (a: string, b: string): Check => (w) =>
 export const branchesEqual = (a: string, b: string): Check => (w) =>
   resolveRefToOid(w.local, branchRef(a)) === resolveRefToOid(w.local, branchRef(b));
 
+/** True when `ancestor`'s tip is an ancestor of `branch`'s tip (equality counts). */
+export const branchIsAncestorOf = (ancestor: string, branch: string): Check => (w) => {
+  const ancestorOid = resolveRefToOid(w.local, branchRef(ancestor));
+  const branchOid = resolveRefToOid(w.local, branchRef(branch));
+  return !!ancestorOid && !!branchOid && isAncestor(w.local, ancestorOid, branchOid);
+};
+
 /** True once the tip of `branch` is a merge commit. */
 export const headIsMerge = (): Check => (w) => {
   const head = headOid(w.local);
@@ -267,6 +274,21 @@ export const headFileContains = (path: string, text: string): Check => (w) => {
 
 export const bisectStarted = (): Check => (w) =>
   w.local.bisect.origHead !== null && w.local.bisect.bad !== null;
+
+/** True once the commit bisect had checked out at step start has been marked
+ *  bad during this step, not merely displayed (file content already shows
+ *  the midpoint before any mark). */
+export const bisectCurrentMarkedBad = (): Check => (w, ctx) => {
+  const current = ctx.worldAtStepStart.local.bisect.current;
+  return current !== null && w.local.bisect.bad === current;
+};
+
+/** True once the commit bisect had checked out at step start has been marked
+ *  good during this step. */
+export const bisectCurrentMarkedGood = (): Check => (w, ctx) => {
+  const current = ctx.worldAtStepStart.local.bisect.current;
+  return current !== null && w.local.bisect.good.includes(current);
+};
 
 export const bisectFound = (oid?: string): Check => (w) => {
   const b = w.local.bisect;
