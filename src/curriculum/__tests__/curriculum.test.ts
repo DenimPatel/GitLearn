@@ -66,15 +66,21 @@ describe('lessons', () => {
       }
       for (const step of lesson.steps) {
         const worldAtStepStart = world;
+        // IMP-206: mirror useLesson's step-scoped history — a step's check
+        // sees only the commands run during that step, so a lesson cannot
+        // pass replay by relying on an earlier step's command. (`history`
+        // above stays lesson-wide only for the failure message below.)
+        const stepHistory: CommandResult[] = [];
         for (const cmd of step.suggested) {
           const result = execute(world, cmd);
           history.push(result);
+          stepHistory.push(result);
           world = result.world;
         }
         const ctx: CheckContext = {
           lastCommand: step.suggested[step.suggested.length - 1] ?? '',
-          lastResult: history[history.length - 1] ?? null,
-          history,
+          lastResult: stepHistory[stepHistory.length - 1] ?? null,
+          history: stepHistory,
           worldAtStepStart,
         };
         expect(

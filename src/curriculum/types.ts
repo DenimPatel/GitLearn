@@ -17,7 +17,8 @@ export interface Scenario {
 export interface CheckContext {
   lastCommand: string;
   lastResult: CommandResult | null;
-  /** Commands run since this lesson was entered. */
+  /** Commands run since the current step started (IMP-206), including the
+   *  command that triggered this check. Reset when the step advances. */
   history: CommandResult[];
   worldAtStepStart: World;
 }

@@ -110,7 +110,9 @@ export const fileNotInHead = (path: string): Check => (w) =>
   flatTreeOfCommit(w.local, headOid(w.local))[path] === undefined;
 
 /** Some lessons are about a command's *output*, not its effect — `git log` and
- *  `git status` change nothing, so the only honest check is that it was run. */
+ *  `git status` change nothing, so the only honest check is that it was run.
+ *  `ctx.history` is step-scoped (see useLesson), so this only matches commands
+ *  run during the current step. */
 export const ranCommand = (re: RegExp): Check => (_w, ctx) =>
   ctx.history.some((h) => re.test(h.command) && h.exitCode === 0);
 

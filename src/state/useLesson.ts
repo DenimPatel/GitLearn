@@ -32,7 +32,11 @@ export function useLesson(
   const [stepIndex, setStepIndex] = useState(0);
   const [completedSteps, setCompletedSteps] = useState<string[]>([]);
   const [hintLevel, setHintLevel] = useState(0);
-  const historyRef = useRef<CommandResult[]>([]);
+  // IMP-206: history is scoped to the current step, not the whole lesson.
+  // It is cleared on lesson entry, on step reset, and whenever a step
+  // passes, so a command run during step N cannot satisfy a later step's
+  // ranCommand-style check. `worldAtStepStart` moves with it.
+  const stepHistoryRef = useRef<CommandResult[]>([]);
   const stepIndexRef = useRef(0);
   const stepStartWorld = useRef<World>(world);
 
@@ -44,7 +48,7 @@ export function useLesson(
     // Deterministic and idempotent: always rebuilt from the scenario alone.
     const fresh = runScenario(target.scenario);
     stepStartWorld.current = fresh;
-    historyRef.current = [];
+    stepHistoryRef.current = [];
     stepIndexRef.current = 0;
     resetWorld(fresh);
     setLessonId(id);
@@ -77,9 +81,16 @@ export function useLesson(
    * Called after every command. Advances through however many steps the command
    * satisfied — a learner who runs three commands at once should not have to
    * run them again to tick three boxes.
+   *
+   * IMP-206: each check sees only the commands run since its step started,
+   * including this triggering command. When a step passes, the slice resets
+   * (and `worldAtStepStart` moves to this result's world), so the triggering
+   * command — run during the completed step — cannot also satisfy the next
+   * step's history-based check. State-only checks may still cascade on the
+   * same world within this call.
    */
   const observe = useCallback((result: CommandResult) => {
-    historyRef.current = [...historyRef.current, result];
+    stepHistoryRef.current = [...stepHistoryRef.current, result];
 
     let index = stepIndexRef.current;
     const done: string[] = [];
@@ -88,13 +99,14 @@ export function useLesson(
       const ctx: CheckContext = {
         lastCommand: result.command,
         lastResult: result,
-        history: historyRef.current,
+        history: stepHistoryRef.current,
         worldAtStepStart: stepStartWorld.current,
       };
       if (!step.check(result.world, ctx)) break;
       done.push(step.id);
       index++;
       stepStartWorld.current = result.world;
+      stepHistoryRef.current = [];
     }
     if (!done.length) return;
 
@@ -116,13 +128,13 @@ export function useLesson(
     });
   }, [lesson]);
 
-  // Step-scoped rewind only: world back to this step's start plus session
-  // history cleared. It deliberately does NOT clear progress — step ticks,
+  // Step-scoped rewind only: world back to this step's start plus this
+  // step's history cleared. It deliberately does NOT clear progress — step ticks,
   // hints, or this lesson's prediction. The prediction is lesson-scoped
   // (IMP-242); only a full lesson replay (resetLesson) unlocks it.
   const resetStep = useCallback(() => {
     resetWorld(stepStartWorld.current);
-    historyRef.current = [];
+    stepHistoryRef.current = [];
   }, [resetWorld]);
 
   const resetLesson = useCallback(() => {
