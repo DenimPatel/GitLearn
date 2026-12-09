@@ -1,14 +1,14 @@
 import { register, requireRepo, type CommandSpec } from '../registry';
 import { hashObject, prettyPrint, writeObject } from '../objects';
-import { isValidRefName, revParse } from '../revparse';
-import { indexFlat, unmergedPaths } from '../gitIndex';
+import { isValidRefName, resolveAbbrevOid, revParse } from '../revparse';
+import { indexFlat, indexPaths, unmergedPaths } from '../gitIndex';
 import { flattenTree, treeOfCommit, writeTreeFromIndex } from '../trees';
 import { mergeBase } from '../merge/mergeBase';
 import { commitRange } from '../revparse';
 import { status } from '../status';
 import { E } from '../errors';
 import { HEAD, currentBranchRef, deleteRef, listBranches, listTags, resolveRefToOid, updateRef, walkHistory } from '../refs';
-import { ignored } from '../worktree';
+import { ignored, worktreePaths } from '../worktree';
 
 /** Plumbing commands: the cheapest lessons on this model, because they make the
  *  object database and the index directly visible instead of merely described. */
@@ -28,11 +28,12 @@ const catFile: CommandSpec = {
 };
 
 function revParseObject(repo: Parameters<typeof revParse>[0], rev: string): string {
-  // Unlike revParse, this keeps trees and blobs as themselves.
+  // Unlike revParse, this keeps trees and blobs as themselves. IMP-287: the
+  // abbreviation rule itself is the shared resolveAbbrevOid, so a prefix
+  // ambiguous across types refuses here exactly as it does via rev-parse.
   if (/^[0-9a-f]{4,40}$/.test(rev)) {
-    const matches = Object.keys(repo.objects).filter((o) => o.startsWith(rev));
-    if (matches.length === 1) return matches[0];
-    if (matches.length > 1) throw E.ambiguousOid(rev);
+    const match = resolveAbbrevOid(repo, rev);
+    if (match) return match;
   }
   return revParse(repo, rev);
 }
@@ -78,7 +79,17 @@ const lsFiles: CommandSpec = {
       if (args.flags.deleted !== undefined) for (const f of report.unstaged.filter((x) => x.state === 'deleted')) out.line(f.path);
       if (args.flags.modified !== undefined) for (const f of report.unstaged.filter((x) => x.state === 'modified')) out.line(f.path);
       if (args.flags.others !== undefined) {
-        for (const pth of report.untracked) out.line(pth);
+        // IMP-287: --exclude-standard applies the standard .gitignore rules
+        // to --others only (probed against real git): without it every
+        // untracked file lists, ignored included; with it, status's
+        // ignore-filtered untracked list is used. Tracked files matching an
+        // ignore pattern still list under cached/-m/-d either way.
+        if (args.flags['exclude-standard'] !== undefined) {
+          for (const pth of report.untracked) out.line(pth);
+        } else {
+          const tracked = new Set(indexPaths(repo.index));
+          for (const pth of worktreePaths(repo)) if (!tracked.has(pth)) out.line(pth);
+        }
       }
       return;
     }

@@ -109,14 +109,25 @@ export function tryRevParse(repo: Repository, rev: string): Oid | null {
 
   // Full or abbreviated object id.
   if (/^[0-9a-f]{4,40}$/.test(rev)) {
-    if (repo.objects[rev]) return derefTag(repo, rev);
-    const matches = Object.keys(repo.objects).filter((o) => o.startsWith(rev));
-    const commits = matches.filter((o) => repo.objects[o].type === 'commit');
-    const pool = commits.length ? commits : matches;
-    if (pool.length === 1) return derefTag(repo, pool[0]);
-    if (pool.length > 1) throw E.ambiguousOid(rev);
+    const match = resolveAbbrevOid(repo, rev);
+    if (match) return derefTag(repo, match);
   }
 
+  return null;
+}
+
+/**
+ * IMP-287: the one abbreviated-oid rule every surface shares — a unique
+ * prefix resolves to that object whatever its type, and a prefix matching
+ * more than one object (of any type) is ambiguous. Real git refuses such a
+ * prefix identically in rev-parse and cat-file (exit 128); the old code
+ * silently preferred a sole commit match, so the same prefix resolved via
+ * rev-parse yet refused via cat-file. Throws E.ambiguousOid when ambiguous.
+ */
+export function resolveAbbrevOid(repo: Repository, rev: string): Oid | null {
+  const matches = Object.keys(repo.objects).filter((o) => o.startsWith(rev));
+  if (matches.length === 1) return matches[0];
+  if (matches.length > 1) throw E.ambiguousOid(rev);
   return null;
 }
 
