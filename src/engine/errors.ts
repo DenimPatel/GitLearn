@@ -90,6 +90,17 @@ export const E = {
 
   invalidRefName: (b: string) => e('invalid-ref', [`fatal: '${b}' is not a valid branch name`]),
 
+  // IMP-202: real-git wordings for the other ref-creating surfaces.
+  invalidTagName: (t: string) => e('invalid-tag', [`fatal: '${t}' is not a valid tag name.`]),
+
+  badRefName: (r: string) =>
+    e('invalid-ref', [`fatal: update_ref failed for ref '${r}': refusing to update ref with bad name '${r}'`]),
+
+  invalidRefspec: (s: string) => e('invalid-refspec', [`fatal: invalid refspec '${s}'`]),
+
+  invalidSymbolicRef: (r: string) =>
+    e('invalid-symref', [`fatal: Refusing to set 'HEAD' to invalid ref '${r}'`]),
+
   cannotDeleteCurrent: (b: string) =>
     e('delete-current', [
       `error: Cannot delete branch '${b}' checked out at '/project'`,

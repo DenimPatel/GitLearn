@@ -161,5 +161,23 @@ export function commitRange(repo: Repository, exclude: Oid | null, tip: Oid): Oi
   return out.sort((a, b) => readCommit(repo, a).committer.timestamp - readCommit(repo, b).committer.timestamp);
 }
 
+/**
+ * Real git ref-format component rules (`git check-ref-format`), as probed
+ * against git itself: no empty component (`a//b`), no component starting
+ * with `.` (`.foo`, `a/.foo`), no component ending in `.lock` (`foo.lock`,
+ * `a/b.lock`, `foo.lock/bar`), no `..`, and the whole name may not end in
+ * `.` (`foo.`). An intermediate component may end in `.` — `foo./bar` is
+ * legal git — so only the final character is checked for that.
+ */
+const hasValidRefComponents = (n: string): boolean =>
+  n !== '' && !n.startsWith('/') && !n.endsWith('/') && !n.endsWith('.')
+  && !n.includes('//') && !n.includes('..')
+  && n.split('/').every((c) => c !== '' && !c.startsWith('.') && !c.endsWith('.lock'));
+
 export const isValidBranchName = (n: string): boolean =>
-  /^[A-Za-z0-9._\-\/]+$/.test(n) && !n.startsWith('-') && !n.startsWith('/') && !n.endsWith('/') && !n.includes('..');
+  /^[A-Za-z0-9._\-\/]+$/.test(n) && !n.startsWith('-') && hasValidRefComponents(n);
+
+/** A full ref name (`refs/heads/x`, `refs/tags/v1.0`) — same component rules. */
+export const isValidRefName = (full: string): boolean =>
+  full === HEAD
+  || (full.startsWith('refs/') && /^[A-Za-z0-9._\-\/]+$/.test(full) && hasValidRefComponents(full));

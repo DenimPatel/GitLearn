@@ -3,6 +3,7 @@ import { E } from '../errors';
 import { branchRef, currentBranchName, headOid, remoteRef, resolveRefToOid, walkHistory } from '../refs';
 import { firstLine, readCommit, short, writeObject } from '../objects';
 import { mergeBase } from '../merge/mergeBase';
+import { isValidBranchName } from '../revparse';
 import { mergeTrees } from '../merge/mergeTrees';
 import { applyCommit } from '../merge/apply';
 import { flattenTree, treeOfCommit, writeFlatTree } from '../trees';
@@ -180,6 +181,7 @@ const gh: CommandSpec = {
       if (!pr) throw E.shell('no open pull request to check out');
       const tip = resolveRefToOid(origin, branchRef(pr.sourceBranch));
       if (!tip) throw E.shell(`branch '${pr.sourceBranch}' is not on the remote yet`);
+      if (!isValidBranchName(pr.sourceBranch)) throw E.invalidRefName(pr.sourceBranch);
       // Copy any objects we lack, then switch (creating the branch if needed).
       for (const oid of walkHistory(origin, [tip])) if (!repo.objects[oid]) repo.objects[oid] = origin.objects[oid];
       const stack = [readCommit(origin, tip).tree];
@@ -214,6 +216,7 @@ const teammate: CommandSpec = {
     const [sub, branch = 'main', file = 'README.md', content = 'teammate change', message = 'Update from a teammate'] =
       args.positionals;
     if (sub !== 'push') throw E.shell('usage: teammate push <branch> <file> <content> <message>');
+    if (!isValidBranchName(branch)) throw E.invalidRefName(branch);
 
     const ref = branchRef(branch);
     const tip = resolveRefToOid(origin, ref);

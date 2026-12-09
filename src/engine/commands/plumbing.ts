@@ -1,6 +1,6 @@
 import { register, requireRepo, type CommandSpec } from '../registry';
 import { hashObject, prettyPrint, writeObject } from '../objects';
-import { revParse } from '../revparse';
+import { isValidRefName, revParse } from '../revparse';
 import { indexFlat, unmergedPaths } from '../gitIndex';
 import { flattenTree, treeOfCommit, writeTreeFromIndex } from '../trees';
 import { mergeBase } from '../merge/mergeBase';
@@ -213,6 +213,7 @@ const updateRefCmd: CommandSpec = {
       return;
     }
     if (!value) throw E.shell('usage: git update-ref <ref> <newvalue> [<oldvalue>]');
+    if (!isValidRefName(fullRef)) throw E.badRefName(fullRef);
     const target = revParse(repo, value);
     const current = resolveRefToOid(repo, fullRef);
     if (oldValue && current !== oldValue) {
