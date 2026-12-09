@@ -71,7 +71,7 @@ export interface RebaseStep { action: 'pick' | 'squash' | 'drop' | 'reword' | 'f
 export type Operation =
   | { kind: 'none' }
   | { kind: 'merge'; theirs: Oid; theirsLabel: string; base: Oid | null; message: string }
-  | { kind: 'cherry-pick'; picking: Oid; remaining: Oid[] }
+  | { kind: 'cherry-pick'; picking: Oid; remaining: Oid[]; noCommit?: boolean }
   | { kind: 'revert'; reverting: Oid; message: string }
   | {
       kind: 'rebase';

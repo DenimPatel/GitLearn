@@ -7,7 +7,7 @@ import { isAncestor, mergeBase } from '../merge/mergeBase';
 import { mergeTrees, type TreeMergeResult } from '../merge/mergeTrees';
 import { checkoutTree, hardResetTo, writeFile } from '../worktree';
 import { indexFromFlat, indexSet, indexSetStage } from '../gitIndex';
-import { flatTreeOfCommit, writeFlatTree, writeTreeFromIndex } from '../trees';
+import { flatTreeOfCommit, writeFlatTree, writeTreeFromIndex, type FlatTree } from '../trees';
 import { hasUnmerged } from '../gitIndex';
 import { signature } from '../clock';
 import { requireHead } from './branching';
@@ -48,11 +48,25 @@ function applySquashResult(repo: Repository, result: import('../merge/mergeTrees
   // The merge was computed against HEAD's tree — changes relative to THAT
   // tree are what get overlaid on the current index. (Using the index as
   // "ours" here would treat previously staged files as deletions.)
-  const oursFlat = flatTreeOfCommit(repo, headOid(repo));
+  applyOverlayResult(repo, result, flatTreeOfCommit(repo, headOid(repo)));
+}
+
+/**
+ * IMP-166: overlays only the paths a merge changed relative to `baseline`
+ * onto the current index and working tree, leaving everything else staged
+ * or unstaged exactly as it was. `cherry-pick -n` passes the pre-pick index
+ * as the baseline (its merge was computed against that index), so picks
+ * compose cumulatively and untouched staged/unstaged work survives.
+ */
+export function applyOverlayResult(
+  repo: Repository,
+  result: import('../merge/mergeTrees').TreeMergeResult,
+  baseline: FlatTree,
+): void {
   const conflictPaths = new Set(result.conflicts.map((c) => c.path));
   const touched = new Set<string>();
-  for (const p of new Set([...Object.keys(oursFlat), ...Object.keys(result.merged)])) {
-    if (oursFlat[p] !== result.merged[p]) touched.add(p);
+  for (const p of new Set([...Object.keys(baseline), ...Object.keys(result.merged)])) {
+    if (baseline[p] !== result.merged[p]) touched.add(p);
   }
   for (const p of conflictPaths) touched.add(p);
 

@@ -1,6 +1,7 @@
 import { readCommit } from '../objects';
 import { flatTreeOfCommit } from '../trees';
-import { mergeTrees, type TreeMergeResult } from './mergeTrees';
+import { indexFlat } from '../gitIndex';
+import { mergeFlatTrees, mergeTrees, type TreeMergeResult } from './mergeTrees';
 import type { Oid, Repository } from '../types';
 
 /**
@@ -24,6 +25,32 @@ export function applyCommitMainline(
   const parent = parents[mainline - 1] ?? null;
   if (!parent && parents.length) throw new Error(`mainline parent ${mainline} does not exist`);
   return mergeTrees(repo, parent, onto, pick, ontoLabel, pickLabel);
+}
+
+/**
+ * IMP-166: like `applyCommit`, but "ours" is the current index rather than a
+ * commit. Used by `cherry-pick -n`, which stages each pick without moving
+ * HEAD: the next pick must merge against what is already staged (earlier
+ * picks plus any work staged beforehand), or a range of picks would lose or
+ * spuriously conflict on all but the last one. `mainline` is null for the
+ * first-parent default, otherwise the 1-based `-m <n>` parent.
+ */
+export function applyCommitOntoIndex(
+  repo: Repository, pick: Oid, mainline: number | null, ontoLabel: string, pickLabel: string,
+): TreeMergeResult {
+  const parents = readCommit(repo, pick).parents;
+  const parent = mainline === null ? (parents[0] ?? null) : (parents[mainline - 1] ?? null);
+  if (mainline !== null && !parent && parents.length) {
+    throw new Error(`mainline parent ${mainline} does not exist`);
+  }
+  return mergeFlatTrees(
+    repo,
+    flatTreeOfCommit(repo, parent),
+    indexFlat(repo.index),
+    flatTreeOfCommit(repo, pick),
+    ontoLabel,
+    pickLabel,
+  );
 }
 
 /** `git revert` is the same operation with base and theirs swapped: take the

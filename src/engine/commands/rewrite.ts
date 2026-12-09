@@ -6,14 +6,14 @@ import {
 import { firstLine, readCommit, short, writeObject } from '../objects';
 import { commitRange, revParse } from '../revparse';
 import { isAncestor, mergeBase } from '../merge/mergeBase';
-import { applyCommit, applyCommitMainline } from '../merge/apply';
+import { applyCommit, applyCommitMainline, applyCommitOntoIndex } from '../merge/apply';
 import { walkHistory } from '../refs';
 import { writeFlatTree, writeTreeFromIndex } from '../trees';
-import { hasUnmerged } from '../gitIndex';
+import { hasUnmerged, indexFlat } from '../gitIndex';
 import { signature } from '../clock';
 import { checkoutTree, hardResetTo } from '../worktree';
 import { abortRebase, runRebase, stepsFrom } from '../sequencer';
-import { applyMergeResult, reportMerge } from './merging';
+import { applyMergeResult, applyOverlayResult, reportMerge } from './merging';
 import { requireHead } from './branching';
 import type { Oid, RebaseStep } from '../types';
 
@@ -159,6 +159,13 @@ const cherryPick: CommandSpec = {
     }
 
     const mainline = (args.flags.mainline as string[] | undefined)?.[0];
+    // IMP-166: `-n` stages the pick and creates no commit. A conflicted `-n`
+    // pick remembers that in the sequencer state, so a plain `--continue`
+    // (after resolving and staging by hand) resumes staging the remaining
+    // picks instead of suddenly committing them.
+    const storedNoCommit = repo.operation.kind === 'cherry-pick' && repo.operation.noCommit === true;
+    const noCommit = args.flags['no-commit'] !== undefined
+      || (args.flags.continue !== undefined && storedNoCommit);
     const pending: Oid[] = args.flags.continue !== undefined
       ? (repo.operation.kind === 'cherry-pick' ? [repo.operation.picking, ...repo.operation.remaining] : [])
       : args.positionals.flatMap((p) => {
@@ -176,6 +183,10 @@ const cherryPick: CommandSpec = {
       const original = readCommit(repo, pick);
 
       if (continuing && i === 0) {
+        // IMP-166: a resolved `-n` pick is already staged; record nothing and
+        // let any remaining picks stage too. The loop's end clears the
+        // sequencer state, exactly as a clean `-n` pick leaves it clean.
+        if (noCommit) continue;
         // The conflict was resolved by hand; just record it.
         const tree = writeTreeFromIndex(repo);
         const oid = writeObject(repo, {
@@ -186,6 +197,29 @@ const cherryPick: CommandSpec = {
         repo.operation = { kind: 'none' };
         out.line(`[${shortenRef(currentBranchRef(repo) ?? HEAD)} ${short(oid)}] ${firstLine(original.message)}`);
         out.event({ type: 'commit-created', oid, parents: [onto] });
+        continue;
+      }
+
+      if (noCommit) {
+        // Stage only: merge against the current index (earlier `-n` picks
+        // and anything staged beforehand are part of "ours") and overlay the
+        // change onto index + working tree. HEAD never moves, no commit is
+        // created, and a clean finish leaves the sequencer state clean.
+        const baseline = indexFlat(repo.index);
+        const staged = applyCommitOntoIndex(
+          repo, pick, mainline ? parseInt(mainline, 10) : null, 'HEAD', firstLine(original.message),
+        );
+        applyOverlayResult(repo, staged, baseline);
+        if (reportMerge(staged, out as never)) {
+          repo.operation = { kind: 'cherry-pick', picking: pick, remaining: pending.slice(i + 1), noCommit: true };
+          out.line(
+            `error: could not apply ${short(pick)}... ${firstLine(original.message)}`,
+            'hint: After resolving the conflicts, mark them with',
+            'hint: "git add/rm <pathspec>", then run "git cherry-pick --continue".',
+          );
+          out.exit(1);
+          return;
+        }
         continue;
       }
 

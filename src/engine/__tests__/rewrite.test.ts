@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { exec, fileLines, graph, run } from './helpers';
 import { headOid } from '../refs';
-import { firstLine, readCommit } from '../objects';
-import { unmergedPaths } from '../gitIndex';
+import { firstLine, readBlob, readCommit } from '../objects';
+import { indexFlat, unmergedPaths } from '../gitIndex';
+import { status } from '../status';
 import type { World } from '../types';
 
 /** main: base -> main work.  feature: base -> f1 -> f2, touching another file. */
@@ -90,5 +91,118 @@ describe('cherry-pick', () => {
     expect(graph(w).map((l) => l.replace(/^\w+ (\([^)]*\) )?/, '')).slice(0, 2)).toEqual(['f1', 'm1']);
     // main.txt is untouched: only the one commit's change came across.
     expect(fileLines(w, 'main.txt')).toEqual(['m1']);
+  });
+
+  // IMP-166: `-n`/`--no-commit` must stage the pick without committing it.
+  it('cherry-pick -n stages the change with no new commit and no sequencer state', () => {
+    const before = diverged();
+    const headBefore = headOid(before.local)!;
+    const r = exec(before, 'git cherry-pick -n feature~1');
+    const w = r.world;
+    expect(r.exitCode).toBe(0);
+    expect(headOid(w.local)).toBe(headBefore);
+    expect(r.events.some((e) => e.type === 'commit-created')).toBe(false);
+    expect(r.stdout.join('\n')).not.toMatch(/\[[^\]]+ [0-9a-f]+\] f1/);
+    expect(w.local.operation.kind).toBe('none');
+    expect(fileLines(w, 'feature.txt')).toEqual(['f1']);
+    expect(indexFlat(w.local.index)['feature.txt']).toBeDefined();
+    expect(status(w.local).staged).toContainEqual({ path: 'feature.txt', state: 'staged-new' });
+    expect(exec(w, 'git ls-files').stdout).toContain('feature.txt');
+    expect(exec(w, 'git status').stdout.join('\n')).toContain('feature.txt');
+  });
+
+  it('cherry-pick --no-commit staged change can be committed by hand as one commit', () => {
+    const before = run(['git switch main'], diverged());
+    const headBefore = headOid(before.local)!;
+    const w = run(['git cherry-pick --no-commit feature~1', 'git commit -m "pick f1 by hand"'], before);
+    const head = readCommit(w.local, headOid(w.local)!);
+    expect(head.parents).toEqual([headBefore]);
+    expect(firstLine(head.message)).toBe('pick f1 by hand');
+    expect(fileLines(w, 'feature.txt')).toEqual(['f1']);
+    expect(status(w.local).clean).toBe(true);
+  });
+
+  it('cherry-pick -n of a range stages every pick cumulatively, still with no commit', () => {
+    const before = diverged();
+    const headBefore = headOid(before.local)!;
+    // f1 and f2 both rewrite feature.txt: the second pick must build on the
+    // first pick's staged content, not on HEAD again (which would conflict).
+    const r = exec(before, 'git cherry-pick -n main..feature');
+    const w = r.world;
+    expect(r.exitCode).toBe(0);
+    expect(headOid(w.local)).toBe(headBefore);
+    expect(w.local.operation.kind).toBe('none');
+    expect(fileLines(w, 'feature.txt')).toEqual(['f2']);
+    const stagedOid = indexFlat(w.local.index)['feature.txt']!;
+    expect(readBlob(w.local, stagedOid).content).toBe('f2\n');
+    expect(status(w.local).staged).toContainEqual({ path: 'feature.txt', state: 'staged-new' });
+  });
+
+  it('cherry-pick -n of several commits stages distinct files from each pick', () => {
+    let w = run([
+      'git init',
+      'echo "base" > base.txt', 'git add .', 'git commit -m "base"',
+      'git switch -c feature',
+      'echo "a" > a.txt', 'git add .', 'git commit -m "add a"',
+      'echo "b" > b.txt', 'git add .', 'git commit -m "add b"',
+      'git switch main',
+      'echo "m1" > main.txt', 'git add .', 'git commit -m "m1"',
+    ]);
+    const headBefore = headOid(w.local)!;
+    w = run(['git cherry-pick -n feature~1 feature'], w);
+    expect(headOid(w.local)).toBe(headBefore);
+    expect(w.local.operation.kind).toBe('none');
+    expect(indexFlat(w.local.index)['a.txt']).toBeDefined();
+    expect(indexFlat(w.local.index)['b.txt']).toBeDefined();
+    expect(status(w.local).staged.map((s) => s.path)).toEqual(['a.txt', 'b.txt']);
+  });
+
+  it('cherry-pick -n preserves previously staged unrelated work', () => {
+    let w = run(['git switch main', 'echo "mine" > mine.txt', 'git add mine.txt'], diverged());
+    const headBefore = headOid(w.local)!;
+    w = run(['git cherry-pick -n feature~1'], w);
+    expect(headOid(w.local)).toBe(headBefore);
+    expect(indexFlat(w.local.index)['mine.txt']).toBeDefined();
+    expect(indexFlat(w.local.index)['feature.txt']).toBeDefined();
+  });
+
+  it('cherry-pick -n -m stages a merge commit diff without committing', () => {
+    let w = run([
+      'git init', 'echo "base" > a.txt', 'git add .', 'git commit -m "base"',
+      'git switch -c feature', 'echo "feat" > f.txt', 'git add f.txt', 'git commit -m "feat"',
+      'git switch main', 'echo "main" > m.txt', 'git add m.txt', 'git commit -m "main work"',
+      'git merge feature -m "Merge feature"',
+      'git switch -c picked HEAD~1',
+    ]);
+    const mergeCommit = Object.values(w.local.objects).find(
+      (o) => o.type === 'commit' && o.parents.length === 2)!.oid;
+    const headBefore = headOid(w.local)!;
+    w = run([`git cherry-pick -n -m 1 ${mergeCommit}`], w);
+    expect(headOid(w.local)).toBe(headBefore);
+    expect(w.local.operation.kind).toBe('none');
+    expect(indexFlat(w.local.index)['f.txt']).toBeDefined();
+  });
+
+  it('cherry-pick -n stops on conflict, and --continue still creates no commit', () => {
+    let w = run([
+      'git init',
+      'echo "start" > f.txt', 'git add .', 'git commit -m "base"',
+      'git switch -c feature', 'echo "feature" > f.txt', 'git commit -am "feature edit"',
+      'git switch main', 'echo "main" > f.txt', 'git commit -am "main edit"',
+    ]);
+    const headBefore = headOid(w.local)!;
+    const r = exec(w, 'git cherry-pick -n feature');
+    expect(r.exitCode).toBe(1);
+    expect(r.stdout.join('\n')).toContain('CONFLICT');
+    expect(headOid(r.world.local)).toBe(headBefore);
+    expect(r.world.local.operation.kind).toBe('cherry-pick');
+    expect(unmergedPaths(r.world.local.index)).toEqual(['f.txt']);
+
+    w = run(['echo "resolved" > f.txt', 'git add f.txt', 'git cherry-pick --continue'], r.world);
+    expect(w.local.operation.kind).toBe('none');
+    expect(headOid(w.local)).toBe(headBefore);
+    expect(fileLines(w, 'f.txt')).toEqual(['resolved']);
+    expect(readBlob(w.local, indexFlat(w.local.index)['f.txt']!).content).toBe('resolved\n');
+    expect(status(w.local).staged).toContainEqual({ path: 'f.txt', state: 'staged-modified' });
   });
 });

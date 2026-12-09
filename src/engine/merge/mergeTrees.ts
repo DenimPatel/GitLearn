@@ -35,10 +35,30 @@ export function mergeTrees(
   oursLabel: string,
   theirsLabel: string,
 ): TreeMergeResult {
-  const base = flatTreeOfCommit(repo, baseCommit);
-  const ours = flatTreeOfCommit(repo, oursCommit);
-  const theirs = flatTreeOfCommit(repo, theirsCommit);
+  return mergeFlatTrees(
+    repo,
+    flatTreeOfCommit(repo, baseCommit),
+    flatTreeOfCommit(repo, oursCommit),
+    flatTreeOfCommit(repo, theirsCommit),
+    oursLabel,
+    theirsLabel,
+  );
+}
 
+/**
+ * IMP-166: the same path-wise three-way merge over flat trees. Needed by
+ * `cherry-pick -n`, whose "ours" is the current index (HEAD plus every pick
+ * staged so far), not a commit — so sequential `-n` picks compose instead of
+ * each re-merging against HEAD and discarding the previous pick.
+ */
+export function mergeFlatTrees(
+  repo: Repository,
+  base: FlatTree,
+  ours: FlatTree,
+  theirs: FlatTree,
+  oursLabel: string,
+  theirsLabel: string,
+): TreeMergeResult {
   const merged: FlatTree = {};
   const conflicts: MergeConflict[] = [];
   const autoMerged: string[] = [];
