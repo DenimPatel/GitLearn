@@ -10,7 +10,7 @@ import { applyCommit } from '../merge/apply';
 import { writeFlatTree, writeTreeFromIndex } from '../trees';
 import { hasUnmerged } from '../gitIndex';
 import { signature } from '../clock';
-import { checkoutTree } from '../worktree';
+import { checkoutTree, hardResetTo } from '../worktree';
 import { abortRebase, runRebase, stepsFrom } from '../sequencer';
 import { applyMergeResult, reportMerge } from './merging';
 import { requireHead } from './branching';
@@ -112,7 +112,13 @@ const cherryPick: CommandSpec = {
     if (args.flags.abort !== undefined) {
       if (repo.operation.kind !== 'cherry-pick') throw E.noMergeInProgress();
       repo.operation = { kind: 'none' };
+      // IMP-025: aborting restores HEAD's tree, discarding conflict markers.
+      hardResetTo(repo, headOid(repo));
       return;
+    }
+    if (args.flags.continue !== undefined) {
+      if (repo.operation.kind !== 'cherry-pick') throw E.noMergeInProgress();
+      if (hasUnmerged(repo.index)) throw E.unmergedFiles();
     }
 
     const pending: Oid[] = args.flags.continue !== undefined

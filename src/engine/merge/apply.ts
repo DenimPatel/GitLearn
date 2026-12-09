@@ -1,4 +1,5 @@
 import { readCommit } from '../objects';
+import { flatTreeOfCommit } from '../trees';
 import { mergeTrees, type TreeMergeResult } from './mergeTrees';
 import type { Oid, Repository } from '../types';
 
@@ -27,8 +28,24 @@ function mergeTreesForRevert(
   repo: Repository, base: Oid, ours: Oid, theirs: Oid | null, oursLabel: string, theirsLabel: string,
 ): TreeMergeResult {
   if (theirs === null) {
-    // Reverting a root commit means removing everything it introduced.
-    return mergeTrees(repo, base, ours, base, oursLabel, theirsLabel);
+    // IMP-024: reverting a root commit removes everything it introduced.
+    // (The old code merged against the root itself — a no-op that produced
+    // an empty revert commit.) Files changed since the root conflict, the
+    // way a modify/delete conflict does in a normal three-way merge.
+    const baseFlat = flatTreeOfCommit(repo, base);
+    const oursFlat = flatTreeOfCommit(repo, ours);
+    const merged: Record<string, Oid> = {};
+    const conflicts: TreeMergeResult['conflicts'] = [];
+    for (const [path, oid] of Object.entries(oursFlat)) {
+      if (baseFlat[path] === undefined) { merged[path] = oid; continue; }
+      if (oursFlat[path] === baseFlat[path]) continue; // introduced by root, untouched since → removed
+      conflicts.push({
+        path, kind: 'modify/delete', base: baseFlat[path], ours: oid, theirs: null,
+        content: '',
+      });
+      merged[path] = oid;
+    }
+    return { merged, conflicts, autoMerged: [] };
   }
   return mergeTrees(repo, base, ours, theirs, oursLabel, theirsLabel);
 }

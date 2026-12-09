@@ -32,11 +32,16 @@ export function writeFlatTree(repo: Repository, flat: FlatTree): Oid {
 
   for (const [path, oid] of Object.entries(flat)) {
     const parts = path.split('/');
+    if (parts.some((p) => p === '__proto__' || p === 'constructor' || p === 'prototype')) {
+      throw new Error(`path-reserved:${path}`);
+    }
     let node = root;
     for (let i = 0; i < parts.length - 1; i++) {
+      if (node.files[parts[i]] !== undefined) throw new Error(`path-conflict:${path}`);
       node.dirs[parts[i]] ??= { files: {}, dirs: {} };
       node = node.dirs[parts[i]];
     }
+    if (node.dirs[parts[parts.length - 1]] !== undefined) throw new Error(`path-conflict:${path}`);
     node.files[parts[parts.length - 1]] = oid;
   }
 

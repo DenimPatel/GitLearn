@@ -52,10 +52,14 @@ export function parseArgs(command: string, argv: string[], specs: FlagSpec[], ra
       const name = eq === -1 ? tok.slice(2) : tok.slice(2, eq);
       const spec = byLong.get(name);
       if (!spec) throw E.unknownFlag(command, tok);
-      if (spec.arg === 'none') { set(spec); continue; }
+      if (spec.arg === 'none') {
+        if (eq !== -1) throw E.shell(`error: option '--${name}' does not take a value`);
+        set(spec); continue;
+      }
       if (eq !== -1) { set(spec, tok.slice(eq + 1)); continue; }
       const next = argv[i + 1];
-      if (next === undefined || next.startsWith('-')) {
+      const looksLikeValue = next !== undefined && (next === '-' || /^-\d/.test(next) || !next.startsWith('-'));
+      if (!looksLikeValue) {
         if (spec.arg === 'required') throw E.missingArg(tok);
         set(spec);
       } else set(spec, argv[++i]);
@@ -71,7 +75,8 @@ export function parseArgs(command: string, argv: string[], specs: FlagSpec[], ra
         const inline = letters.slice(j + 1);
         if (inline) { set(spec, inline); j = letters.length; continue; }
         const next = argv[i + 1];
-        if (next === undefined || (next.startsWith('-') && next.length > 1)) {
+        const looksLikeValue = next !== undefined && (next === '-' || /^-\d/.test(next) || !next.startsWith('-'));
+        if (!looksLikeValue) {
           if (spec.arg === 'required') throw E.missingArg(tok);
           set(spec);
         } else set(spec, argv[++i]);

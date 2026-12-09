@@ -70,7 +70,47 @@ const remote: CommandSpec = {
       return;
     }
     if (sub === 'remove' || sub === 'rm') {
+      if (!repo.remotes[name]) throw E.noRemote(name ?? '');
       delete repo.remotes[name];
+      for (const refName of Object.keys(repo.refs)) {
+        if (refName.startsWith(`refs/remotes/${name}/`)) delete repo.refs[refName];
+      }
+      return;
+    }
+    if (sub === 'rename') {
+      const [oldName, newName] = [name, url];
+      if (!oldName || !repo.remotes[oldName]) throw E.noRemote(oldName ?? '');
+      if (!newName) throw E.shell('usage: git remote rename <old> <new>');
+      if (repo.remotes[newName]) throw E.remoteExists(newName);
+      repo.remotes[newName] = repo.remotes[oldName];
+      delete repo.remotes[oldName];
+      for (const [refName, ref] of Object.entries(repo.refs)) {
+        if (refName.startsWith(`refs/remotes/${oldName}/`)) {
+          repo.refs[`refs/remotes/${newName}/${refName.slice(`refs/remotes/${oldName}/`.length)}`] = ref;
+          delete repo.refs[refName];
+        }
+      }
+      for (const [branchRefKey, upstream] of Object.entries(repo.upstream)) {
+        if (upstream.startsWith(`refs/remotes/${oldName}/`)) repo.upstream[branchRefKey] = `refs/remotes/${newName}/${upstream.slice(`refs/remotes/${oldName}/`.length)}`;
+      }
+      if (oldName === 'origin' && world.origin && !world.local.remotes.origin) world.origin = null;
+      out.line(`Renamed remote '${oldName}' to '${newName}'.`);
+      return;
+    }
+    if (sub === 'set-url') {
+      if (!name || !repo.remotes[name]) throw E.noRemote(name ?? '');
+      if (!url) throw E.shell('usage: git remote set-url <name> <newurl>');
+      repo.remotes[name].url = url;
+      return;
+    }
+    if (sub === 'get-url') {
+      if (!name || !repo.remotes[name]) throw E.noRemote(name ?? '');
+      out.line(repo.remotes[name].url);
+      return;
+    }
+    if (sub === 'show') {
+      if (!name || !repo.remotes[name]) throw E.noRemote(name ?? '');
+      out.line(`* remote ${name}`, `  Fetch URL: ${repo.remotes[name].url}`, `  Push  URL: ${repo.remotes[name].url}`);
       return;
     }
     throw E.shell(`error: Unknown subcommand: ${sub}`);
@@ -94,6 +134,14 @@ const clone: CommandSpec = {
       if (!name.startsWith(headsPrefix) || ref.kind !== 'direct') continue;
       transferObjects(origin, local, ref.target);
       local.refs[remoteRef('origin', shortenRef(name))] = { kind: 'direct', target: ref.target };
+    }
+
+    // IMP-032: tags come with the clone, like every other ref.
+    for (const [name, ref] of Object.entries(origin.refs)) {
+      if (!name.startsWith('refs/tags/')) continue;
+      if (ref.kind !== 'direct') continue;
+      transferObjects(origin, local, ref.target);
+      local.refs[name] = { kind: 'direct', target: ref.target };
     }
 
     const originHead = resolveSymbolic(origin, HEAD);
@@ -270,7 +318,7 @@ const pull: CommandSpec = {
     }
 
     // Diverged. This is where the old engine silently threw local work away.
-    if (args.flags['ff-only'] !== undefined) throw E.divergedNoStrategy();
+    if (args.flags['ff-only'] !== undefined) throw E.ffOnlyImpossible();
 
     if (args.flags.rebase !== undefined) {
       // Replay our local commits on top of theirs, reusing the rebase sequencer

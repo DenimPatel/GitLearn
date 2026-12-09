@@ -6,13 +6,13 @@ import {
   HEAD, currentBranchName, headOid, headLabel, isDetached, resolveSymbolic,
   updateRef, walkHistory, refsAt,
 } from '../refs';
-import { firstLine, readBlob, readCommit, short, writeObject } from '../objects';
+import { firstLine, readBlob, readCommit, readObject, short, writeObject } from '../objects';
 import {
   hasUnmerged, indexFlat, indexRemove, indexSet, unmergedPaths,
 } from '../gitIndex';
 import { flatTreeOfCommit, flattenTree, writeTreeFromIndex } from '../trees';
-import { revParse, commitRange } from '../revparse';
-import { blobFromWorktree, ignored, worktreeFlat } from '../worktree';
+import { revParse, tryRevParse, commitRange } from '../revparse';
+import { blobFromWorktree, ignored, normalizePath, worktreeFlat } from '../worktree';
 import { renderStatus, status } from '../status';
 import { signature, formatDate } from '../clock';
 import { unifiedDiff, summaryLine } from '../diff/unified';
@@ -52,7 +52,8 @@ function resolvePathspecs(repo: Repository, specs: string[], all: boolean): stri
     return [...candidates].filter((p) => !ignored(repo, p) || indexFlat(repo.index)[p] !== undefined).sort();
   }
   const out: string[] = [];
-  for (const s of specs) {
+  for (const rawSpec of specs) {
+    const s = rawSpec === '.' || rawSpec === '*' ? rawSpec : normalizePath(rawSpec);
     const matches = [...candidates].filter((p) => p === s || p.startsWith(s.replace(/\/$/, '') + '/'));
     if (!matches.length) throw E.pathspecNotMatch(s);
     out.push(...matches);
@@ -63,7 +64,8 @@ function resolvePathspecs(repo: Repository, specs: string[], all: boolean): stri
 const add: CommandSpec = {
   name: 'add', summary: 'Stage changes for the next commit',
   syntax: 'git add <file>  |  git add .',
-  flags: [{ long: 'all', short: 'A', arg: 'none' }, { long: 'update', short: 'u', arg: 'none' }],
+  flags: [{ long: 'all', short: 'A', arg: 'none' }, { long: 'update', short: 'u', arg: 'none' }, { long: 'force', short: 'f', arg: 'none' }],
+  // -f also stages explicitly-named ignored files, as in real git.
   concepts: ['index', 'staging', 'conflict-resolution'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
@@ -72,6 +74,13 @@ const add: CommandSpec = {
       throw E.pathspecNotMatch('');
     }
     const paths = resolvePathspecs(repo, args.positionals, all);
+    if (args.flags.force === undefined) {
+      for (const p of paths) {
+        if (ignored(repo, p) && indexFlat(repo.index)[p] === undefined) {
+          throw E.shell(`The following paths are ignored by one of your .gitignore files:\n${p}\nhint: Use -f if you really want to add them.`);
+        }
+      }
+    }
     for (const p of paths) {
       const before = indexFlat(repo.index)[p];
       const resolved = stagePath(repo, p);
@@ -88,8 +97,19 @@ const rm: CommandSpec = {
   concepts: ['index'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
-    for (const p of args.positionals) {
+    if (!args.positionals.length) throw E.shell('fatal: No pathspec was given. Which files should I remove?');
+    for (const rawPath of args.positionals) {
+      const p = normalizePath(rawPath);
       if (indexFlat(repo.index)[p] === undefined) throw E.pathspecNotMatch(p);
+      // IMP-035: real git refuses to lose uncommitted work without -f.
+      if (args.flags.force === undefined && args.flags.cached === undefined) {
+        const wt = repo.worktree.files[p];
+        const stagedOid = indexFlat(repo.index)[p];
+        const headTree = flatTreeOfCommit(repo, headOid(repo));
+        const modified = wt === undefined ? headTree[p] !== undefined
+          : stagedOid !== headTree[p] || wt !== readBlob(repo, stagedOid).content;
+        if (modified) throw E.shell(`error: the following file has local modifications:\n    ${p}\n(use --cached to keep the file, or -f to force removal)`);
+      }
       indexRemove(repo.index, p);
       if (args.flags.cached === undefined) delete repo.worktree.files[p];
       out.line(`rm '${p}'`);
@@ -189,14 +209,22 @@ const statusCmd: CommandSpec = {
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     if (args.flags.short !== undefined) {
+      // IMP-031: one line per path with a two-column XY code, like real git:
+      // staged state in column 1, worktree state in column 2 (MM, AM, …).
       const s = status(repo);
-      const code: Record<string, string> = {
-        'staged-new': 'A ', 'staged-modified': 'M ', 'staged-deleted': 'D ',
-        modified: ' M', deleted: ' D',
-      };
-      for (const f of s.staged) out.line(`${code[f.state] ?? '??'} ${f.path}`);
-      for (const f of s.unstaged) out.line(`${code[f.state] ?? '??'} ${f.path}`);
-      for (const p of s.unmerged) out.line(`UU ${p}`);
+      const stagedCode: Record<string, string> = { 'staged-new': 'A', 'staged-modified': 'M', 'staged-deleted': 'D' };
+      const unstagedCode: Record<string, string> = { modified: 'M', deleted: 'D' };
+      const rows = new Map<string, [string, string]>();
+      for (const f of s.staged) rows.set(f.path, [stagedCode[f.state] ?? '?', ' ']);
+      for (const f of s.unstaged) {
+        const row = rows.get(f.path) ?? [' ', ' '];
+        row[1] = unstagedCode[f.state] ?? '?';
+        rows.set(f.path, row);
+      }
+      for (const p of s.unmerged) rows.set(p, ['U', 'U']);
+      for (const [path, [x, y]] of [...rows.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+        out.line(`${x}${y} ${path}`);
+      }
       for (const p of s.untracked) out.line(`?? ${p}`);
       return;
     }
@@ -351,6 +379,13 @@ const show: CommandSpec = {
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const oid = revParse(repo, args.positionals[0] ?? HEAD);
+    const obj = readObject(repo, oid);
+    if (!obj || obj.type !== 'commit') {
+      // `git show <blob>` prints the blob in real git; a tree lists. Neither is an internal error.
+      if (obj?.type === 'blob') { out.line(...obj.content.replace(/\n$/, '').split('\n')); return; }
+      if (obj?.type === 'tree') { out.line(...obj.entries.map((e) => `${e.mode} ${e.oid}\t${e.name}`)); return; }
+      throw E.unknownRevision(args.positionals[0] ?? HEAD);
+    }
     const c = readCommit(repo, oid);
     out.line(`commit ${oid}${decorate(repo, oid)}`);
     if (c.parents.length > 1) out.line(`Merge: ${c.parents.map(short).join(' ')}`);
@@ -381,6 +416,26 @@ const diff: CommandSpec = {
     const repo = requireRepo(world);
     const head = headOid(repo);
     const staged = hasFlag(args, 'staged', 'cached');
+
+    // IMP-034b: `git diff <rev> [<rev>]` compares trees, e.g. HEAD~1 HEAD.
+    const revArgs = args.positionals.filter((p) => tryRevParse(repo, p) !== null);
+    if (revArgs.length && !staged) {
+      const leftOid = revParse(repo, revArgs[0]);
+      const rightOid = revArgs[1] ? revParse(repo, revArgs[1]) : head;
+      if (!rightOid) throw E.noCommitsYet();
+      const left = flatTreeOfCommit(repo, leftOid);
+      const right = revArgs[1] ? flatTreeOfCommit(repo, rightOid) : worktreeFlat(repo);
+      for (const path of [...new Set([...Object.keys(left), ...Object.keys(right)])].sort()) {
+        if (left[path] === right[path]) continue;
+        if (!revArgs[1] && indexFlat(repo.index)[path] === undefined && left[path] === undefined) continue;
+        const before = left[path] ? readBlob(repo, left[path]).content : '';
+        const after = revArgs[1]
+          ? (right[path] ? readBlob(repo, right[path]).content : '')
+          : (repo.worktree.files[path] ?? '');
+        out.line(...unifiedDiff(path, before, after).hunks);
+      }
+      return;
+    }
 
     // The three-tree matrix: --staged is index vs HEAD, plain diff is worktree vs index.
     const left = staged ? flatTreeOfCommit(repo, head) : indexFlat(repo.index);

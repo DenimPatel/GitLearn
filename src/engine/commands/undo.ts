@@ -7,7 +7,7 @@ import {
 import { firstLine, readBlob, readCommit, short, writeObject } from '../objects';
 import { revParse } from '../revparse';
 import { flatTreeOfCommit, writeFlatTree, writeTreeFromIndex } from '../trees';
-import { indexFromFlat, indexFlat, indexRemove, indexSet } from '../gitIndex';
+import { hasUnmerged, indexFromFlat, indexFlat, indexRemove, indexSet } from '../gitIndex';
 import { hardResetTo, writeFile, deleteFile, worktreeFlat, worktreePaths, ignored } from '../worktree';
 import { status } from '../status';
 import { revertCommit } from '../merge/apply';
@@ -126,6 +126,7 @@ const revert: CommandSpec = {
 
     if (args.flags.continue !== undefined) {
       if (repo.operation.kind !== 'revert') throw E.noMergeInProgress();
+      if (hasUnmerged(repo.index)) throw E.unmergedFiles();
       finishRevert(repo, out as never);
       return;
     }
@@ -209,6 +210,11 @@ const clean: CommandSpec = {
       targets = targets.filter((p) => !p.includes('/'));
     }
     targets = [...new Set(targets)].sort();
+    // IMP-023: `git clean -f <path>` only removes under that pathspec.
+    if (args.positionals.length) {
+      const specs = args.positionals.map((x) => x.replace(/\/$/, ''));
+      targets = targets.filter((t) => specs.some((sp) => t === sp || t.startsWith(sp + '/')));
+    }
 
     for (const p of targets) {
       out.line(`${dryRun ? 'Would remove' : 'Removing'} ${p}`);
@@ -224,9 +230,12 @@ const reflog: CommandSpec = {
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const which = args.positionals[0] ?? HEAD;
-    const ref = which === HEAD ? HEAD : (resolveSymbolic(repo, which) || HEAD);
+    if (which !== HEAD && !repo.refs[which] && !repo.refs[`refs/heads/${which}`] && !repo.reflogs[which]) {
+      throw E.shell(`fatal: no reflog for '${which}'`);
+    }
+    const ref = which === HEAD ? HEAD : (resolveSymbolic(repo, which) || (repo.reflogs[which] ? which : HEAD));
     const entries = repo.reflogs[ref] ?? repo.reflogs[HEAD] ?? [];
-    if (!entries.length) { out.line(`fatal: no reflog for '${shortenRef(ref)}'`); return; }
+    if (!entries.length) throw E.shell(`warning: log for '${shortenRef(ref)}' only goes back to ${short(headOid(repo) ?? '')}`);
     entries.forEach((e, i) => {
       out.line(`${short(e.after)} ${shortenRef(ref)}@{${i}}: ${e.message}`);
     });
@@ -282,7 +291,10 @@ const stash: CommandSpec = {
 
     if (sub === 'pop' || sub === 'apply') {
       const which = args.positionals[1];
-      const idx = which ? parseInt(which.replace(/\D+/g, ''), 10) : 0;
+      // IMP-037: stash@{-1} / stash@{2} — parse the number *inside* the braces.
+      const braced = which?.match(/stash@\{(-?\d+)\}/);
+      const idx = braced ? parseInt(braced[1], 10) : which ? parseInt(which.replace(/\D+/g, ''), 10) : 0;
+      if (!Number.isInteger(idx) || idx < 0) throw E.noStash();
       const entry = repo.stash[idx];
       if (!entry) throw E.noStash();
       const head = requireHead(repo);
@@ -297,19 +309,34 @@ const stash: CommandSpec = {
         out.exit(1);
         return;
       }
-      if (sub === 'pop') repo.stash.splice(idx, 1);
-      out.line(`Dropped ${which ?? 'refs/stash@{0}'} (${entry.oid})`);
+      if (sub === 'pop') {
+        repo.stash.splice(idx, 1);
+        out.line(`Dropped ${which ?? 'refs/stash@{0}'} (${entry.oid})`);
+      }
       out.event({ type: 'stash-popped', oid: entry.oid });
       return;
     }
 
     if (sub === 'drop') {
-      if (!repo.stash.length) throw E.noStash();
-      const dropped = repo.stash.shift()!;
-      out.line(`Dropped refs/stash@{0} (${dropped.oid})`);
+      const which = args.positionals[1];
+      const braced = which?.match(/stash@\{(-?\d+)\}/);
+      const idx = braced ? parseInt(braced[1], 10) : which ? parseInt(which.replace(/\D+/g, ''), 10) : 0;
+      const dropped = repo.stash[idx];
+      if (!dropped) throw E.noStash();
+      repo.stash.splice(idx, 1);
+      out.line(`Dropped refs/stash@{${idx}} (${dropped.oid})`);
       return;
     }
 
+    if (sub === 'show') {
+      const which = args.positionals[1];
+      const braced = which?.match(/stash@\{(-?\d+)\}/);
+      const idx = braced ? parseInt(braced[1], 10) : which ? parseInt(which.replace(/\D+/g, ''), 10) : 0;
+      const entry = repo.stash[idx];
+      if (!entry) throw E.noStash();
+      out.line(entry.message, `  (${entry.oid})`);
+      return;
+    }
     if (sub === 'clear') { repo.stash = []; return; }
 
     throw E.shell(`error: unknown subcommand: ${sub}`);

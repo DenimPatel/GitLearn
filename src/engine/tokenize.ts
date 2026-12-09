@@ -43,5 +43,15 @@ export function tokenize(line: string): Tokenized {
     started = true;
   }
   flush();
+  if (quote) {
+    // Unterminated quote: real shells refuse rather than guess. Surface it as
+    // an argv marker execute() turns into a readable error (IMP-033).
+    throw new Error('unterminated-quote');
+  }
+  if (pendingRedirect && !started) {
+    // `echo hi >` with nothing after > : keep redirect with empty path so the
+    // shell command can report it instead of silently printing.
+    redirect = { op: pendingRedirect, path: '' };
+  }
   return { argv, redirect };
 }

@@ -1,7 +1,11 @@
 import { register, type CommandSpec } from '../registry';
 import { E } from '../errors';
 import { flagValues } from '../parseArgs';
-import { ignored } from '../worktree';
+import { ignored, normalizePath } from '../worktree';
+
+/** IMP-027: every shell path goes through normalizePath so `./x`, `a/../x`
+ *  and reserved names behave the same everywhere. */
+const norm = (p: string): string => normalizePath(p);
 
 /** A deliberately tiny shell. The curriculum has to create and edit files, and
  *  a terminal that only understands `git` would teach the wrong thing. */
@@ -12,8 +16,8 @@ const touch: CommandSpec = {
   handler: ({ world, args, out }) => {
     if (!args.positionals.length) throw E.shell('touch: missing file operand');
     for (const p of args.positionals) {
-      world.local.worktree.files[p] ??= '';
-      out.event({ type: 'file-written', path: p });
+      world.local.worktree.files[norm(p)] ??= '';
+      out.event({ type: 'file-written', path: norm(p) });
     }
   },
 };
@@ -25,7 +29,9 @@ const echo: CommandSpec = {
     const text = args.positionals.join(' ');
     const redirect = flagValues(args, '__redirect');
     if (redirect.length === 2) {
-      const [op, path] = redirect;
+      const [op, rawPath] = redirect;
+      if (!rawPath) throw E.shell('echo: no file specified after >');
+      const path = norm(rawPath);
       const prev = op === '>>' ? world.local.worktree.files[path] ?? '' : '';
       world.local.worktree.files[path] = prev + text + '\n';
       out.event({ type: 'file-written', path });
@@ -40,7 +46,7 @@ const cat: CommandSpec = {
   syntax: 'cat <file>', flags: [], concepts: ['working-directory'],
   handler: ({ world, args, out }) => {
     for (const p of args.positionals) {
-      const content = world.local.worktree.files[p];
+      const content = world.local.worktree.files[norm(p)];
       if (content === undefined) throw E.shell(`cat: ${p}: No such file or directory`);
       out.line(...(content === '' ? [] : content.replace(/\n$/, '').split('\n')));
     }
@@ -68,12 +74,13 @@ const rm: CommandSpec = {
   handler: ({ world, args, out }) => {
     if (!args.positionals.length) throw E.shell('rm: missing operand');
     for (const p of args.positionals) {
-      if (world.local.worktree.files[p] === undefined) {
+      const np = norm(p);
+      if (world.local.worktree.files[np] === undefined) {
         if (args.flags.force === undefined) throw E.shell(`rm: cannot remove '${p}': No such file or directory`);
         continue;
       }
-      delete world.local.worktree.files[p];
-      out.event({ type: 'file-written', path: p });
+      delete world.local.worktree.files[np];
+      out.event({ type: 'file-written', path: np });
     }
   },
 };
@@ -101,8 +108,9 @@ const cd: CommandSpec = {
     const target = args.positionals[0];
     if (!target || target === '~' || target === '.' || target === '..' || target === '/project') return;
     const files = world.local.worktree.files;
-    if (files[target] !== undefined) throw E.shell(`cd: ${target}: Not a directory`);
-    const prefix = target.replace(/\/$/, '') + '/';
+    const targetPath = norm(target);
+    if (files[targetPath] !== undefined) throw E.shell(`cd: ${target}: Not a directory`);
+    const prefix = targetPath.replace(/\/$/, '') + '/';
     if (!Object.keys(files).some((p) => p.startsWith(prefix))) {
       throw E.shell(`cd: ${target}: No such file or directory`);
     }
@@ -115,10 +123,10 @@ const cp: CommandSpec = {
   handler: ({ world, args, out }) => {
     const [src, dest] = args.positionals;
     if (!src || !dest) throw E.shell('cp: missing file operand');
-    const content = world.local.worktree.files[src];
+    const content = world.local.worktree.files[norm(src)];
     if (content === undefined) throw E.shell(`cp: cannot stat '${src}': No such file or directory`);
-    world.local.worktree.files[dest] = content;
-    out.event({ type: 'file-written', path: dest });
+    world.local.worktree.files[norm(dest)] = content;
+    out.event({ type: 'file-written', path: norm(dest) });
   },
 };
 
@@ -128,12 +136,12 @@ const mv: CommandSpec = {
   handler: ({ world, args, out }) => {
     const [src, dest] = args.positionals;
     if (!src || !dest) throw E.shell('mv: missing file operand');
-    const content = world.local.worktree.files[src];
+    const content = world.local.worktree.files[norm(src)];
     if (content === undefined) throw E.shell(`mv: cannot stat '${src}': No such file or directory`);
-    delete world.local.worktree.files[src];
-    world.local.worktree.files[dest] = content;
-    out.event({ type: 'file-written', path: src });
-    out.event({ type: 'file-written', path: dest });
+    delete world.local.worktree.files[norm(src)];
+    world.local.worktree.files[norm(dest)] = content;
+    out.event({ type: 'file-written', path: norm(src) });
+    out.event({ type: 'file-written', path: norm(dest) });
   },
 };
 
@@ -143,7 +151,7 @@ const less: CommandSpec = {
   handler: ({ world, args, out }) => {
     const p = args.positionals[0];
     if (!p) throw E.shell('less: missing file operand');
-    const content = world.local.worktree.files[p];
+    const content = world.local.worktree.files[norm(p)];
     if (content === undefined) throw E.shell(`${p}: No such file or directory`);
     out.line(...(content === '' ? [] : content.replace(/\n$/, '').split('\n')));
   },
@@ -159,9 +167,12 @@ const grep: CommandSpec = {
   ],
   concepts: ['working-directory'],
   handler: ({ world, args, out }) => {
-    const [pattern, ...targets] = args.positionals;
-    if (!pattern || !targets.length) throw E.shell('usage: grep [-inr] <pattern> <file>...');
+    const [pattern, ...rawTargets] = args.positionals;
+    if (!pattern || !rawTargets.length) throw E.shell('usage: grep [-inr] <pattern> <file>...');
+    if (pattern.length > 200) throw E.shell('grep: pattern too long');
+    if (/(\([^)]*[+*][^)]*\))[+*]/.test(pattern)) throw E.shell('grep: pattern too complex (nested repetition can hang)');
     const files = world.local.worktree.files;
+    const targets = rawTargets.map((t) => (t === '.' ? t : norm(t)));
     const recursive = args.flags.recursive !== undefined;
     let paths: string[];
     if (recursive) {

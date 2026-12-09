@@ -1,6 +1,6 @@
 import { produce, setAutoFreeze } from 'immer';
 import { GitError, E } from './errors';
-import { lookup } from './registry';
+import { lookup, allCommands, type CommandSpec } from './registry';
 import { parseArgs } from './parseArgs';
 import { tokenize } from './tokenize';
 import type { CommandResult, EngineEvent, World } from './types';
@@ -8,6 +8,52 @@ import './commands';
 
 // Worlds are snapshotted and compared; freezing them keeps that honest.
 setAutoFreeze(true);
+
+/** IMP-029/028: hard limits so a pasted megabyte or a cyclic alias cannot
+ *  hang or crash the tab. Generous vs. anything a lesson needs. */
+export const MAX_COMMAND_CHARS = 4000;
+export const MAX_ARGV = 200;
+const MAX_ALIAS_DEPTH = 10;
+
+const quoteArg = (a: string): string =>
+  /^[A-Za-z0-9_@%+=:,./~^*-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`;
+
+function helpText(spec: CommandSpec): string[] {
+  const lines = [`usage: ${spec.syntax}`, '', spec.summary];
+  if (spec.flags.length) {
+    lines.push('', 'options:');
+    for (const f of spec.flags) {
+      const name = f.long ? `--${f.long}` : `-${f.short}`;
+      const short = f.long && f.short ? `, -${f.short}` : '';
+      const arg = f.arg === 'required' ? ' <value>' : f.arg === 'optional' ? ' [<value>]' : '';
+      lines.push(`    ${name}${short}${arg}`);
+    }
+  }
+  return lines;
+}
+
+function friendlyError(err: Error): { lines: string[]; code: number } {
+  const msg = err.message;
+  if (msg === 'unterminated-quote') {
+    return { lines: ['error: unterminated quote — close it with a matching \' or "'], code: 1 };
+  }
+  if (msg.startsWith('not a commit:')) {
+    return { lines: [`fatal: ${msg.slice('not a commit: '.length).trim()} is not a commit (try 'git cat-file -p <oid>' to inspect it)`], code: 128 };
+  }
+  if (msg.startsWith('not a tree:') || msg.startsWith('not a blob:')) {
+    return { lines: [`fatal: ${msg.replace(/^(not a \w+): /, '')} is not a ${msg.split(':')[0].replace('not a ', '')} object`], code: 128 };
+  }
+  if (msg.startsWith('path-reserved:')) {
+    return { lines: [`fatal: '${msg.slice('path-reserved:'.length)}' is not a usable path here ('__proto__', 'constructor' and 'prototype' are reserved names)`], code: 1 };
+  }
+  if (msg.startsWith('path-escapes:')) {
+    return { lines: [`${msg.slice('path-escapes:'.length)}: path escapes the project directory`], code: 1 };
+  }
+  if (msg.startsWith('path-conflict:')) {
+    return { lines: [`fatal: '${msg.slice('path-conflict:'.length)}' conflicts with an existing file or directory`], code: 1 };
+  }
+  return { lines: [`internal error: ${msg}`], code: 1 };
+}
 
 /**
  * The single entry point into the engine.
@@ -17,6 +63,10 @@ setAutoFreeze(true);
  * so every command is atomic even if it fails halfway through.
  */
 export function execute(world: World, command: string): CommandResult {
+  return executeInner(world, command, 0);
+}
+
+function executeInner(world: World, command: string, aliasDepth: number): CommandResult {
   const stdout: string[] = [];
   const stderr: string[] = [];
   const events: EngineEvent[] = [];
@@ -25,7 +75,10 @@ export function execute(world: World, command: string): CommandResult {
   const trimmed = command.trim();
   if (!trimmed) return { world, command, stdout, stderr, exitCode, events };
 
-  const { argv, redirect } = tokenize(trimmed);
+  if (trimmed.length > MAX_COMMAND_CHARS) {
+    return { world, command, stdout, stderr: [`error: command too long (max ${MAX_COMMAND_CHARS} characters)`], exitCode: 1, events };
+  }
+
   const out = {
     line: (...s: string[]) => stdout.push(...s),
     err: (...s: string[]) => stderr.push(...s),
@@ -34,11 +87,34 @@ export function execute(world: World, command: string): CommandResult {
   };
 
   try {
+    const { argv, redirect } = tokenize(trimmed);
+    if (argv.length > MAX_ARGV) throw E.shell(`error: too many arguments (max ${MAX_ARGV})`);
     const isGit = argv[0] === 'git';
     const namespace = isGit ? 'git' : 'shell';
     const name = isGit ? argv[1] : argv[0];
     if (isGit && !name) {
-      throw new GitError(['usage: git <command> [<args>]', "See 'git help' for a list of commands."], 1, [], 'usage');
+      throw new GitError(['usage: git <command> [<args>]', "See 'git help' for a list of commands."], 1, [
+        "hint: try 'git help', 'git --version', or the All commands list in the terminal header.",
+      ], 'usage');
+    }
+
+    // IMP-034: git --version / git help / git <cmd> -h, like real git.
+    if (isGit && (name === '--version' || name === '-version')) {
+      out.line('git version 2.43.0 (GitLearn simulator)');
+      return { world, command, stdout, stderr, exitCode, events };
+    }
+    if (isGit && (name === 'help' || name === '--help' || name === '-h')) {
+      const topic = argv[2];
+      if (!topic) {
+        out.line('usage: git help <command>', '', 'available commands (type `git help <name>` for detail):');
+        for (const c of allCommands('git')) out.line(`  ${c.name.padEnd(14)} ${c.summary}`);
+        out.line('', 'shell commands:', `  ${allCommands('shell').map((c) => c.name).join('  ')}`);
+      } else {
+        const topicSpec = lookup('git', topic) ?? lookup('shell', topic);
+        if (!topicSpec) throw E.unknownCommand(topic);
+        out.line(...helpText(topicSpec));
+      }
+      return { world, command, stdout, stderr, exitCode, events };
     }
 
     const spec = lookup(namespace, name ?? '');
@@ -49,9 +125,24 @@ export function execute(world: World, command: string): CommandResult {
       // honest rather than a lie the tutorial only describes.
       if (isGit && name) {
         const alias = world.local.config[`alias.${name}`];
-        if (alias && alias !== name) return execute(world, ['git', alias, ...rest].join(' '));
+        if (alias) {
+          if (aliasDepth >= MAX_ALIAS_DEPTH) {
+            throw E.shell(`fatal: alias expansion loop detected at 'git ${name}' — aliases may not call themselves (directly or indirectly)`);
+          }
+          if (alias.startsWith('!')) {
+            // Shell alias, git's own convention: `!ls -la` runs the shell.
+            return executeInner(world, [alias.slice(1), ...rest.map(quoteArg)].join(' '), aliasDepth + 1);
+          }
+          const aliasArgv = tokenize(alias).argv;
+          return executeInner(world, ['git', ...aliasArgv, ...rest.map(quoteArg)].join(' '), aliasDepth + 1);
+        }
       }
       throw isGit ? E.unknownCommand(name!) : E.shell(`${name}: command not found`);
+    }
+
+    if (isGit && (rest[0] === '-h' || rest[0] === '--help')) {
+      out.line(...helpText(spec));
+      return { world, command, stdout, stderr, exitCode, events };
     }
 
     const args = parseArgs(spec.name, rest, spec.flags, trimmed);
@@ -86,15 +177,8 @@ export function execute(world: World, command: string): CommandResult {
         events: [],
       };
     }
-    // A genuine bug in the engine. Surface it rather than pretending it was git.
-    return {
-      world,
-      command,
-      stdout,
-      stderr: [`internal error: ${(err as Error).message}`],
-      exitCode: 1,
-      events: [],
-    };
+    const friendly = friendlyError(err as Error);
+    return { world, command, stdout, stderr: friendly.lines, exitCode: friendly.code, events: [] };
   }
 }
 

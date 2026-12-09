@@ -10,6 +10,15 @@ export type DiffOp =
 
 export function diffLines(a: string[], b: string[]): DiffOp[] {
   const n = a.length, m = b.length;
+  // IMP-029: cap the O(n·m) table. Beyond ~4M cells a tutorial file is a
+  // denial-of-service on itself; fall back to a whole-file replace diff,
+  // which is still a *correct* (if ugly) description of the change.
+  if (n * m > 4_000_000) {
+    const out: DiffOp[] = [];
+    a.forEach((line, i) => out.push({ type: 'del', a: i, line }));
+    b.forEach((line, i) => out.push({ type: 'ins', b: i, line }));
+    return out;
+  }
   const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {

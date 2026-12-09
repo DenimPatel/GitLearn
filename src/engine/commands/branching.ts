@@ -56,6 +56,7 @@ const branch: CommandSpec = {
       if (!from) throw E.branchNotFound('HEAD');
       const oid = resolveRefToOid(repo, branchRef(from));
       if (!oid) throw E.branchNotFound(from);
+      if (!to || !isValidBranchName(to)) throw E.invalidRefName(to ?? '');
       if (repo.refs[branchRef(to)]) throw E.branchExists(to);
       deleteRef(repo, branchRef(from));
       repo.refs[branchRef(to)] = { kind: 'direct', target: oid };
@@ -65,9 +66,10 @@ const branch: CommandSpec = {
 
     if (!first) {
       const showRemote = args.flags.all !== undefined;
+      const verbose = args.flags.verbose !== undefined;
       const current = currentBranchName(repo);
       for (const b of listBranches(repo)) {
-        out.line(`${b.short === current ? '* ' : '  '}${b.short}`);
+        out.line(`${b.short === current ? '* ' : '  '}${b.short}${verbose ? ` ${short(b.oid)} ${firstLine(readCommit(repo, b.oid).message)}` : ''}`);
       }
       if (showRemote) {
         for (const [name, ref] of Object.entries(repo.refs)) {
@@ -143,18 +145,36 @@ const labelOf = (repo: Repository, oid: Oid | null): string =>
   currentBranchName(repo) ?? (oid ? short(oid) : 'HEAD');
 
 const checkout: CommandSpec = {
-  name: 'checkout', summary: 'Switch branches, or detach HEAD at a commit',
-  syntax: 'git checkout <branch>',
+  name: 'checkout', summary: 'Switch branches, detach HEAD, or restore files',
+  syntax: 'git checkout <branch>  |  git checkout -- <file>  |  git checkout --ours <file>',
   flags: [
     { long: 'branch', short: 'b', arg: 'none' },
     { long: 'detach', arg: 'none' },
     { long: 'force', short: 'f', arg: 'none' },
+    { long: 'ours', arg: 'none' },
+    { long: 'theirs', arg: 'none' },
   ],
   concepts: ['branch', 'detached-head', 'working-directory'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const create = args.flags.branch !== undefined;
     const [a, b] = args.positionals;
+    // IMP-036: `git checkout -- <path>` restores paths from the index (or a
+    // conflict stage with --ours/--theirs). parseArgs drops the `--`, so the
+    // raw line is how we tell paths from a branch name.
+    const isPathRestore = /\s--(\s|$)/.test(args.raw) || args.flags.ours !== undefined || args.flags.theirs !== undefined;
+    if (isPathRestore && !create) {
+      restorePaths(repo, args.positionals, args.flags.ours !== undefined ? 2 : args.flags.theirs !== undefined ? 3 : 0);
+      return;
+    }
+    if (a === '-') {
+      const prev = tryRevParse(repo, '@{-1}');
+      if (!prev) throw E.unknownRevision('-');
+      const prevName = listBranches(repo).find((x) => x.oid === prev)?.short;
+      doCheckout(repo, prevName ?? prev, {}, out as never);
+      return;
+    }
+    if (!create && !a) throw E.shell('fatal: missing branch or commit argument');
     doCheckout(
       repo,
       create ? (b ?? '') : a,
@@ -163,6 +183,26 @@ const checkout: CommandSpec = {
     );
   },
 };
+
+/** `git checkout -- <path>`: discard worktree changes, from the index — or
+ *  from stage 2/3 when resolving a conflict with --ours/--theirs. */
+function restorePaths(repo: import('../types').Repository, paths: string[], stage: 0 | 2 | 3): void {
+  if (!paths.length) throw E.pathspecNotMatch('');
+  for (const raw of paths) {
+    const path = raw.replace(/^\.\//, '');
+    if (stage !== 0) {
+      const entry = repo.index.entries.find((e) => e.path === path && e.stage === stage);
+      if (!entry) throw E.pathspecNotMatch(path);
+      const blob = repo.objects[entry.oid];
+      if (blob?.type === 'blob') repo.worktree.files[path] = blob.content;
+    } else {
+      const entries = repo.index.entries.filter((e) => e.path === path && e.stage === 0);
+      if (!entries.length) throw E.pathspecNotMatch(path);
+      const blob = repo.objects[entries[0].oid];
+      if (blob?.type === 'blob') repo.worktree.files[path] = blob.content;
+    }
+  }
+}
 
 const switchCmd: CommandSpec = {
   name: 'switch', summary: 'Switch branches (the modern, clearer half of checkout)',
@@ -211,7 +251,7 @@ const tag: CommandSpec = {
       return;
     }
     if (args.flags.delete !== undefined) {
-      if (!repo.refs[tagRef(name)]) throw E.branchNotFound(name);
+      if (!repo.refs[tagRef(name)]) throw E.shell(`error: tag '${name}' not found.`);
       deleteRef(repo, tagRef(name));
       out.line(`Deleted tag '${name}'`);
       return;

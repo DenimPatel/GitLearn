@@ -7,7 +7,8 @@ import { isAncestor, mergeBase } from '../merge/mergeBase';
 import { mergeTrees, type TreeMergeResult } from '../merge/mergeTrees';
 import { checkoutTree, hardResetTo, writeFile } from '../worktree';
 import { indexFromFlat, indexSetStage } from '../gitIndex';
-import { writeFlatTree } from '../trees';
+import { writeFlatTree, writeTreeFromIndex } from '../trees';
+import { hasUnmerged } from '../gitIndex';
 import { signature } from '../clock';
 import { requireHead } from './branching';
 import type { Repository } from '../types';
@@ -18,6 +19,14 @@ import type { Repository } from '../types';
  * `git commit` refuses until `git add` collapses them back to stage 0.
  */
 export function applyMergeResult(repo: Repository, result: TreeMergeResult): void {
+  // IMP-021: a merge that deletes a path must delete the file. Previously the
+  // merged tree was written but removed paths stayed in the working tree as
+  // ghosts that status then reported as untracked.
+  const conflictPaths = new Set(result.conflicts.map((c) => c.path));
+  const previouslyTracked = new Set(repo.index.entries.map((e) => e.path));
+  for (const p of previouslyTracked) {
+    if (!(p in result.merged) && !conflictPaths.has(p)) delete repo.worktree.files[p];
+  }
   repo.index = indexFromFlat(result.merged);
   for (const [path, oid] of Object.entries(result.merged)) {
     writeFile(repo, path, readBlob(repo, oid).content);
@@ -65,6 +74,23 @@ const merge: CommandSpec = {
       if (repo.operation.kind !== 'merge') throw E.noMergeInProgress();
       repo.operation = { kind: 'none' };
       hardResetTo(repo, headOid(repo));
+      return;
+    }
+    if (args.flags.continue !== undefined) {
+      // IMP-026: `git merge --continue` concludes a resolved merge.
+      if (repo.operation.kind !== 'merge') throw E.noMergeInProgress();
+      if (hasUnmerged(repo.index)) throw E.unmergedFiles();
+      const op = repo.operation;
+      const headNow = requireHead(repo);
+      const tree = writeTreeFromIndex(repo);
+      const oid = writeObject(repo, {
+        type: 'commit', tree, parents: [headNow, op.theirs],
+        author: signature(repo), committer: signature(repo), message: op.message,
+      });
+      updateRef(repo, HEAD, oid, 'merge (continue)');
+      repo.operation = { kind: 'none' };
+      out.line(`Merge made by the 'ort' strategy.`);
+      out.event({ type: 'commit-created', oid, parents: [headNow, op.theirs] });
       return;
     }
     if (repo.operation.kind === 'merge') throw E.mergeInProgress('merge');

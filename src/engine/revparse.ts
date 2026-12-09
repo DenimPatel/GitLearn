@@ -33,6 +33,7 @@ export function tryRevParse(repo: Repository, rev: string): Oid | null {
           oid = c.parents[0];
         }
       } else {
+        if (n === 0) continue; // HEAD^0 is HEAD itself in real git
         const c: GitObject | undefined = repo.objects[oid!];
         if (!c || c.type !== 'commit') return null;
         const p: Oid | undefined = c.parents[n - 1];

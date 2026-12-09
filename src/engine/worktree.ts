@@ -5,8 +5,32 @@ import { isIgnored, parseIgnore } from './ignore';
 import { E } from './errors';
 import type { Oid, Repository } from './types';
 
+const RESERVED_COMPONENTS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** IMP-027: normalizes a learner-supplied path. Strips a leading `./` or a
+ *  `/project/` prefix, collapses `a/./b`, `a//b`, resolves `..` inside the
+ *  project, and refuses paths that escape it or use prototype-polluting
+ *  component names (which would silently vanish from plain-object trees). */
+export function normalizePath(path: string): string {
+  let p = path;
+  if (p.startsWith('/project/')) p = p.slice('/project/'.length);
+  else if (p.startsWith('/')) p = p.slice(1);
+  const parts: string[] = [];
+  for (const part of p.split('/')) {
+    if (part === '' || part === '.') continue;
+    if (part === '..') {
+      if (!parts.length) throw new Error(`path-escapes:${path}`);
+      parts.pop();
+      continue;
+    }
+    if (RESERVED_COMPONENTS.has(part)) throw new Error(`path-reserved:${path}`);
+    parts.push(part);
+  }
+  return parts.join('/');
+}
+
 export function writeFile(repo: Repository, path: string, content: string): void {
-  repo.worktree.files[path] = content;
+  repo.worktree.files[normalizePath(path)] = content;
 }
 
 export function deleteFile(repo: Repository, path: string): void {
@@ -23,8 +47,21 @@ export function ignorePatterns(repo: Repository): string[] {
   return parseIgnore(repo.worktree.files['.gitignore']);
 }
 
-export const ignored = (repo: Repository, path: string): boolean =>
-  path !== '.gitignore' && isIgnored(path, ignorePatterns(repo));
+/** IMP-038: .gitignore files in nested directories apply to their subtree,
+ *  with patterns interpreted relative to that directory. */
+export const ignored = (repo: Repository, path: string): boolean => {
+  if (path === '.gitignore' || path.endsWith('/.gitignore')) return false;
+  if (isIgnored(path, ignorePatterns(repo))) return true;
+  for (const [file, content] of Object.entries(repo.worktree.files)) {
+    if (!file.endsWith('/.gitignore')) continue;
+    const dir = file.slice(0, -'/.gitignore'.length);
+    if (path === dir || path.startsWith(dir + '/')) {
+      const rel = path.slice(dir.length + 1);
+      if (isIgnored(rel, parseIgnore(content))) return true;
+    }
+  }
+  return false;
+};
 
 /** Hashes a working-tree file into the object database and returns its oid. */
 export function blobFromWorktree(repo: Repository, path: string): Oid {
@@ -77,22 +114,35 @@ export function checkoutTree(
     const paths = new Set([...Object.keys(fromFlat), ...Object.keys(toFlat)]);
     for (const p of paths) {
       if (fromFlat[p] === toFlat[p]) continue; // unchanged between the two trees
-      const locallyModified = (wt[p] ?? null) !== (idx[p] ?? null);
-      if (locallyModified) blocked.push(p);
+      // IMP-022: staged changes count too. Previously `wt == idx` passed the
+      // check and the index was then reset, silently discarding staged work.
+      const wtChanged = (wt[p] ?? null) !== (fromFlat[p] ?? null);
+      const idxChanged = (idx[p] ?? null) !== (fromFlat[p] ?? null);
+      // An untracked file identical to the target version is fine to adopt.
+      const wouldOverwriteIdentical = wtChanged && wt[p] !== undefined && wt[p] === toFlat[p] && fromFlat[p] === undefined;
+      if ((wtChanged || idxChanged) && !wouldOverwriteIdentical) blocked.push(p);
     }
     if (blocked.length) throw E.localChangesOverwritten(blocked.sort(), opts.verb ?? 'checkout');
   }
 
-  // Remove files the old commit had and the new one does not, then materialize the new tree.
-  for (const p of Object.keys(fromFlat)) {
-    if (!(p in toFlat) && wt[p] === fromFlat[p]) deleteFile(repo, p);
-  }
-  for (const [p, oid] of Object.entries(toFlat)) {
-    if (opts.force || wt[p] === undefined || wt[p] === (fromFlat[p] ?? idx[p]) || wt[p] === idx[p]) {
-      writeFile(repo, p, readBlob(repo, oid).content);
+  // IMP-022: preserve index/worktree state for paths identical in both trees
+  // (staged-new files and staged edits must survive a branch switch, as in
+  // real git). Only paths that differ between the trees are moved.
+  const nextFlat: FlatTree = { ...idx };
+  const paths = new Set([...Object.keys(fromFlat), ...Object.keys(toFlat)]);
+  for (const p of paths) {
+    if (fromFlat[p] === toFlat[p]) continue;
+    if (toFlat[p] !== undefined) {
+      nextFlat[p] = toFlat[p];
+      if (opts.force || (wt[p] ?? null) === (fromFlat[p] ?? null) || (wt[p] ?? null) === (idx[p] ?? null)) {
+        writeFile(repo, p, readBlob(repo, toFlat[p]).content);
+      }
+    } else {
+      delete nextFlat[p];
+      if (opts.force || (wt[p] ?? null) === (fromFlat[p] ?? null)) deleteFile(repo, p);
     }
   }
-  repo.index = indexFromFlat(toFlat);
+  repo.index = indexFromFlat(nextFlat);
 }
 
 /** Discards everything and makes the working tree and index match a commit exactly. */

@@ -5,6 +5,7 @@ import { indexFlat, unmergedPaths } from '../gitIndex';
 import { flattenTree, treeOfCommit } from '../trees';
 import { E } from '../errors';
 import { HEAD, listBranches, listTags, resolveRefToOid } from '../refs';
+import { ignored } from '../worktree';
 
 /** Plumbing commands: the cheapest lessons on this model, because they make the
  *  object database and the index directly visible instead of merely described. */
@@ -120,4 +121,27 @@ const showRef: CommandSpec = {
   },
 };
 
-register(catFile, hashObjectCmd, lsFiles, lsTree, revParseCmd, showRef);
+const checkIgnore: CommandSpec = {
+  name: 'check-ignore', summary: 'Ask Git whether a path would be ignored (and by which rule)',
+  syntax: 'git check-ignore -v <path>',
+  flags: [{ long: 'verbose', short: 'v', arg: 'none' }, { long: 'non-matching', arg: 'none' }],
+  concepts: ['gitignore', 'untracked'],
+  handler: ({ world, args, out }) => {
+    const repo = requireRepo(world);
+    if (!args.positionals.length) throw E.shell('usage: git check-ignore [-v] <path>...');
+    let matched = false;
+    for (const raw of args.positionals) {
+      const path = raw.replace(/^\.\//, '');
+      const isIgnoredPath = ignored(repo, path);
+      if (isIgnoredPath) {
+        matched = true;
+        out.line(args.flags.verbose !== undefined ? `.gitignore\t${path}` : path);
+      } else if (args.flags['non-matching'] !== undefined) {
+        out.line(`::\t${path}`);
+      }
+    }
+    if (!matched) out.exit(1);
+  },
+};
+
+register(catFile, hashObjectCmd, lsFiles, lsTree, revParseCmd, showRef, checkIgnore);
