@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useFocusTrap } from '../useFocusTrap';
 import { Button, CheckIcon } from '../primitives';
 import { BIG_IDEAS, CONCEPTS, MODULE_TITLES, type ModuleId } from '../../curriculum/concepts';
 import { LESSONS } from '../../curriculum/lessons';
@@ -16,6 +17,9 @@ export function ConceptMap({ progress, onClose, onGoToLesson }: {
   onGoToLesson: (id: string) => void;
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(true, boxRef);
+  const [query, setQuery] = useState('');
   useEffect(() => { closeRef.current?.focus(); }, []);
   const states = conceptStates(progress);
   const summary = progressSummary(progress);
@@ -23,7 +27,7 @@ export function ConceptMap({ progress, onClose, onGoToLesson }: {
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/70 p-4 sm:p-8"
-      role="dialog" aria-modal="true" aria-labelledby="conceptmap-title">
+      role="dialog" aria-modal="true" aria-labelledby="conceptmap-title" ref={boxRef}>
       <div className="gl-enter w-full max-w-4xl rounded-xl border border-border bg-surface shadow-2xl">
         <header className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
           <div>
@@ -36,9 +40,28 @@ export function ConceptMap({ progress, onClose, onGoToLesson }: {
           <Button variant="ghost" size="sm" onClick={onClose} buttonRef={closeRef}>Close</Button>
         </header>
 
-        <div className="gl-scroll max-h-[70vh] overflow-y-auto px-5 py-4">
+        <div className="border-b border-border px-5 py-2.5">
+          <input value={query} onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter concepts…" aria-label="Filter concepts"
+            className="w-full rounded-lg border border-border bg-surface-raised px-2.5 py-1.5 text-[12px] text-fg placeholder:text-fg-subtle" />
+        </div>
+        <div className="gl-scroll max-h-[70vh] overflow-y-auto px-5 py-4"
+          onKeyDown={(e: ReactKeyboardEvent<HTMLDivElement>) => {
+            // IMP-122: arrow keys move through concept buttons (2-col grid on sm+).
+            if (!['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
+            const btns = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])')];
+            const idx = btns.indexOf(document.activeElement as HTMLButtonElement);
+            if (idx === -1) return;
+            e.preventDefault();
+            const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowDown' ? 2 : -2;
+            btns[Math.min(btns.length - 1, Math.max(0, idx + step))]?.focus();
+          }}>
           {BIG_IDEAS.map((idea) => {
-            const concepts = CONCEPTS.filter((c) => c.bigIdea === idea.id);
+            const allForIdea = CONCEPTS.filter((c) => c.bigIdea === idea.id);
+            const concepts = query
+              ? allForIdea.filter((c) => c.label.toLowerCase().includes(query.toLowerCase()) || c.blurb.toLowerCase().includes(query.toLowerCase()))
+              : allForIdea;
+            if (query && !concepts.length) return null;
             const done = concepts.filter((c) => states[c.id] === 'practiced').length;
             return (
               <section key={idea.id} className="mb-6 last:mb-0">

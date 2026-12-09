@@ -20,3 +20,11 @@ input:focus-visible, textarea:focus-visible { outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+/* IMP-120: printing a lesson gives paper, not chrome. */
+@media print {
+  body { background: #fff !important; }
+  header, #gl-curriculum { display: none !important; }
+  #gl-main { overflow: visible !important; }
+  .gl-scroll { overflow: visible !important; max-height: none !important; }
+}

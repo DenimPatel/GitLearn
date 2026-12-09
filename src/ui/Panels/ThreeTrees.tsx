@@ -73,7 +73,17 @@ export function ThreeTrees({ world, onFillCommand }: { world: World; onFillComma
     s.unstaged.find((f) => f.path === path)?.state
     ?? (s.untracked.includes(path) ? 'untracked' : 'clean');
 
-  const working = Object.keys(repo.worktree.files).sort().map((name) => {
+  // IMP-110: deleted-but-tracked files used to be invisible in this panel.
+  const deletedPaths = [...new Set([
+    ...s.unstaged.filter((f) => f.state === 'deleted').map((f) => f.path),
+    ...s.staged.filter((f) => f.state === 'staged-deleted').map((f) => f.path),
+  ])].filter((name) => !(name in repo.worktree.files)).sort();
+
+  const working = [...Object.keys(repo.worktree.files).map((name) => missingFill(name)), ...deletedPaths.map((name) => ({
+    name, state: 'deleted', fill: `git restore ${name}`,
+  }))].sort((a, b) => (a.name < b.name ? -1 : 1));
+
+  function missingFill(name: string): { name: string; state: string; fill: string } {
     const st = conflicts.has(name) ? 'conflict'
       : stateOf(name) === 'untracked' ? 'untracked'
       : stateOf(name) === 'modified' ? 'modified'
@@ -82,7 +92,7 @@ export function ThreeTrees({ world, onFillCommand }: { world: World; onFillComma
       name, state: st,
       fill: st === 'untracked' || st === 'modified' ? `git add ${name}` : `git show HEAD:${name}`,
     };
-  });
+  }
 
   const staged = Object.keys(indexFlat(repo.index)).sort().map((name) => ({
     name,

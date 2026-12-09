@@ -18,6 +18,7 @@ if you lose it. Tracking is opt-in, always.`,
     steps: [
       {
         id: 'create',
+        doneWhen: 'app.js exists in the working directory',
         goal: 'Create a file called README.md.',
         suggested: ['echo "# My Project" > README.md'],
         hints: ['Use `echo "# My Project" > README.md`.'],
@@ -25,6 +26,7 @@ if you lose it. Tracking is opt-in, always.`,
       },
       {
         id: 'observe',
+        doneWhen: 'git status shows app.js as untracked',
         goal: 'Run `git status` and find README.md listed as untracked.',
         detail:
           'Read the wording carefully: "Untracked files — use git add to include in what will be committed". Git is telling you exactly what to do next.',
@@ -105,6 +107,7 @@ matters, and the next lesson will catch you out with it.`,
       },
       {
         id: 'stage-one',
+        doneWhen: 'app.js is staged and README.md is not',
         goal: 'Stage only README.md — leave scratch.txt out of it.',
         detail:
           'This is the whole point of the index: you are choosing what goes in the snapshot.',
@@ -159,6 +162,7 @@ changes; it stores states.`,
       },
       {
         id: 'commit',
+        doneWhen: 'the commit count increases by one',
         goal: 'Commit it with a message.',
         detail:
           'Use -m to give the message inline. A good message says *why*, not *what* — the diff already shows what.',
@@ -204,6 +208,7 @@ Let's prove point 1 with real numbers.`,
     steps: [
       {
         id: 'hash-a',
+        doneWhen: 'a blob id is printed for the file',
         goal: 'Create hello.txt containing "hello", then ask Git what id it would get.',
         detail:
           '`git hash-object` computes an id without storing anything. The answer here is a real SHA-1 — the same one real Git on your own machine would give you.',
@@ -266,6 +271,7 @@ the history, which becomes essential once branches exist.`,
     steps: [
       {
         id: 'log',
+        doneWhen: 'the commit list shows your new commit',
         goal: 'Run `git log` and read the full entries.',
         suggested: ['git log'],
         hints: ['Just `git log`.'],
@@ -273,6 +279,7 @@ the history, which becomes essential once branches exist.`,
       },
       {
         id: 'oneline',
+        doneWhen: 'each commit fits on one line with its short id',
         goal: 'Now run `git log --oneline` for the compact view.',
         detail: 'The short id at the start of each line is enough to identify a commit.',
         suggested: ['git log --oneline'],
@@ -313,6 +320,7 @@ table not being known yet.`,
     steps: [
       {
         id: 'edit',
+        doneWhen: 'app.js contents changed in the working tree',
         goal: 'Change app.js, then run `git diff`.',
         detail: 'This shows the unstaged change: working tree versus index.',
         suggested: ['echo "console.log(99)" > app.js', 'git diff'],
@@ -321,6 +329,7 @@ table not being known yet.`,
       },
       {
         id: 'stage-then-diff',
+        doneWhen: 'the staged change shows in git diff --staged, not plain git diff',
         goal: 'Stage the change, then run `git diff` again — and notice it is empty.',
         detail:
           'Nothing is wrong. The working tree and the index now match, and that is exactly what plain `git diff` compares.',
@@ -366,6 +375,7 @@ Do it twice, on purpose, watching the panel on the right each time.`,
     steps: [
       {
         id: 'first',
+        doneWhen: 'the first file is committed',
         goal: 'Add a new file app.js and commit it.',
         suggested: [
           'echo "console.log(1)" > app.js',
@@ -377,6 +387,7 @@ Do it twice, on purpose, watching the panel on the right each time.`,
       },
       {
         id: 'second',
+        doneWhen: 'both files are now committed',
         goal: 'Now modify app.js and commit again.',
         detail:
           'For a file Git already tracks, `git commit -am "..."` stages and commits in one step. It only works on tracked files.',
@@ -420,6 +431,7 @@ already tracked, ignoring it does nothing.`,
     steps: [
       {
         id: 'noise',
+        doneWhen: 'debug.log no longer appears as untracked',
         goal: 'Create a file that should not be tracked: secrets.env.',
         suggested: ['echo "API_KEY=hunter2" > secrets.env'],
         hints: ['`echo "API_KEY=hunter2" > secrets.env`'],

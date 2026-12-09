@@ -14,6 +14,8 @@ interface Props {
   onDraftChange: (value: string) => void;
   /** Autofocus on first mount (welcome screen). */
   autoFocus?: boolean;
+  /** User-chosen text size in px (IMP-105); undefined = responsive default. */
+  fontSize?: number;
 }
 
 /** Everything the learner could plausibly be typing: commands, then live refs
@@ -53,9 +55,10 @@ function commonPrefix(options: string[]): string {
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-export function Terminal({ entries, prompt, world, onRun, draft, onDraftChange, autoFocus = false }: Props) {
+export function Terminal({ entries, prompt, world, onRun, draft, onDraftChange, autoFocus = false, fontSize }: Props) {
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [completions, setCompletions] = useState<string[]>([]);
+  const [activeCompletion, setActiveCompletion] = useState(-1);
   // IMP-006: half-typed drafts survive ↑/↓ excursions instead of being lost.
   const draftStash = useRef('');
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -84,6 +87,11 @@ export function Terminal({ entries, prompt, world, onRun, draft, onDraftChange, 
   const lastEntry = entries[entries.length - 1];
 
   const submit = () => {
+    // IMP-104: Enter accepts the highlighted completion instead of running.
+    if (activeCompletion >= 0 && completions[activeCompletion]) {
+      completeWith(completions[activeCompletion]);
+      return;
+    }
     const value = draft.trim();
     if (!value) return;
     draftStash.current = '';
@@ -91,6 +99,7 @@ export function Terminal({ entries, prompt, world, onRun, draft, onDraftChange, 
     onDraftChange('');
     setHistoryIndex(-1);
     setCompletions([]);
+    setActiveCompletion(-1);
   };
 
   const completeWith = (completion: string) => {
@@ -98,6 +107,7 @@ export function Terminal({ entries, prompt, world, onRun, draft, onDraftChange, 
     parts[parts.length - 1] = completion;
     onDraftChange(parts.join(' ') + ' ');
     setCompletions([]);
+    setActiveCompletion(-1);
     inputRef.current?.focus();
   };
 
@@ -133,7 +143,18 @@ export function Terminal({ entries, prompt, world, onRun, draft, onDraftChange, 
           onDraftChange(parts.join(' '));
         }
         setCompletions(options.slice(0, 12));
+        setActiveCompletion(options.length === 1 ? 0 : -1);
       }
+      return;
+    }
+
+    if (completions.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      setActiveCompletion((cur) => {
+        const dir = e.key === 'ArrowDown' ? 1 : -1;
+        const next = cur === -1 ? (dir === 1 ? 0 : completions.length - 1) : (cur + dir + completions.length) % completions.length;
+        return next;
+      });
       return;
     }
 
@@ -165,6 +186,7 @@ export function Terminal({ entries, prompt, world, onRun, draft, onDraftChange, 
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-terminal font-mono text-[12.5px] leading-[1.55]"
+      style={fontSize ? { fontSize: `${fontSize}px` } : undefined}
       onClick={() => inputRef.current?.focus()}>
       {/* IMP-004: the transcript is a live log — a screen-reader learner hears
           command output (and failures) without hunting for it. */}
@@ -209,10 +231,10 @@ export function Terminal({ entries, prompt, world, onRun, draft, onDraftChange, 
 
         {completions.length > 0 && (
           <div className="mb-1.5 flex flex-wrap gap-1 text-fg-subtle" role="listbox" aria-label="Completions">
-            {completions.map((c) => (
-              <button key={c} type="button" role="option" aria-selected="false"
+            {completions.map((c, i) => (
+              <button key={c} type="button" role="option" aria-selected={i === activeCompletion}
                 onClick={() => completeWith(c)}
-                className="rounded px-1.5 py-0.5 font-mono text-[12px] text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg">
+                className={`rounded px-1.5 py-0.5 font-mono text-[12px] transition-colors hover:bg-surface-hover ${i === activeCompletion ? 'bg-accent/25 text-fg' : 'text-fg-muted hover:text-fg'}`}>
                 {c}
               </button>
             ))}
@@ -234,6 +256,17 @@ export function Terminal({ entries, prompt, world, onRun, draft, onDraftChange, 
             enterKeyHint="go"
             aria-label={`Git command, prompt ${prompt.replace(/\$$/, '')}`}
             aria-describedby="gl-terminal-hint"
+            style={fontSize ? { fontSize: `${fontSize}px` } : undefined}
+            onPaste={(e) => {
+              // IMP-124: pasting several lines runs them one by one.
+              const text = e.clipboardData.getData('text');
+              const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+              if (lines.length > 1) {
+                e.preventDefault();
+                for (const line of lines) onRun(line);
+                onDraftChange('');
+              }
+            }}
             className="min-w-0 flex-1 bg-transparent text-[16px] text-fg caret-accent outline-none sm:text-[12.5px]"
           />
         </div>

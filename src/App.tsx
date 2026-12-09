@@ -10,7 +10,9 @@ import { LessonPanel } from './ui/Lesson/LessonPanel';
 import { CurriculumRail } from './ui/Lesson/CurriculumRail';
 import { ConflictPanel } from './ui/Conflict/ConflictPanel';
 import { Button, BranchIcon, Card } from './ui/primitives';
-import { LESSONS, lessonIndex } from './curriculum/lessons';
+import { loadPrefs, savePrefs } from './ui/prefs';
+import { useFocusTrap } from './ui/useFocusTrap';
+import { LESSONS, lessonIndex, LESSONS_BY_ID } from './curriculum/lessons';
 import { loadProgress } from './curriculum/progress';
 import { emptyWorld } from './engine/world';
 import { allCommands } from './engine/registry';
@@ -22,7 +24,7 @@ const Welcome = lazy(() => import('./ui/Welcome/Welcome').then((m) => ({ default
 
 type Mode = 'learn' | 'playground';
 
-const focusTerminal = () => {
+const focusTerminalInput = () => {
   requestAnimationFrame(() => document.getElementById('gl-terminal-input')?.focus());
 };
 
@@ -34,7 +36,13 @@ export default function App() {
   const [mode, setMode] = useState<Mode>('learn');
   const [draft, setDraft] = useState('');
   const [conceptMapOpen, setConceptMapOpen] = useState(false);
-  const [showRail, setShowRail] = useState(true);
+  const [prefs0] = useState(loadPrefs);
+  const [showRail, setShowRail] = useState(prefs0.railOpen);
+  const [termFontPx, setTermFontPx] = useState<number | null>(prefs0.termFontPx);
+  const [focusTerminal, setFocusTerminal] = useState(prefs0.focusTerminal);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { savePrefs({ railOpen: showRail, termFontPx, focusTerminal }); },
+    [showRail, termFontPx, focusTerminal]);
   /** Below xl the side panels have no room, so they open as a drawer instead of
    *  disappearing — a learner on a tablet must still be able to read the lesson. */
   const [drawer, setDrawer] = useState<'none' | 'lesson' | 'rail'>('none');
@@ -42,6 +50,8 @@ export default function App() {
    *  so asking storage later would always look like a return visit. */
   const [showWelcome, setShowWelcome] = useState(() => !loadProgress().seenIntro);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const drawerBoxRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(drawer !== 'none', drawerBoxRef);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
 
   const engine = useEngine();
@@ -58,7 +68,7 @@ export default function App() {
     setDrawer('none');
     lesson.enterLesson(id);
     setDraft('');
-    focusTerminal();
+    focusTerminalInput();
   }, [lesson]);
 
   // Writing a file from the conflict panel goes through the shell, so the
@@ -75,11 +85,15 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { setConceptMapOpen(false); setDrawer('none'); }
+      if (e.key !== 'Escape') return;
+      // IMP-102: Escape returns focus like any other close path.
+      if (conceptMapOpen) { setConceptMapOpen(false); focusTerminalInput(); }
+      else if (drawer !== 'none') closeDrawer();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+    // closeDrawer is stable (useCallback []), referenced via closure.
+  }, [conceptMapOpen, drawer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // IMP-003: when a dialog/drawer opens, move focus into it; when it closes,
   // return focus to the control that opened it (or the terminal).
@@ -95,7 +109,7 @@ export default function App() {
     if (lastTriggerRef.current && document.contains(lastTriggerRef.current)) {
       lastTriggerRef.current.focus();
     } else {
-      focusTerminal();
+      focusTerminalInput();
     }
   }, []);
 
@@ -114,6 +128,15 @@ export default function App() {
   const number = lessonIndex(lesson.lesson.id) + 1;
 
   const leaveWelcome = () => { lesson.dismissIntro(); setShowWelcome(false); };
+
+  // IMP-116: replaying the intro on a returning learner offers a way back in.
+  const resumeTarget = (() => {
+    const p = lesson.progress;
+    if (p.currentLessonId && LESSONS_BY_ID[p.currentLessonId]) return LESSONS_BY_ID[p.currentLessonId];
+    return LESSONS.find((l) => !p.completedLessons.includes(l.id)) ?? LESSONS[LESSONS.length - 1];
+  })();
+  const resumeTitle = resumeTarget?.title;
+  const resumeLesson = resumeTarget ? () => goToLesson(resumeTarget.id) : undefined;
 
   const lessonPanel = (
     <LessonPanel
@@ -139,7 +162,7 @@ export default function App() {
   if (showWelcome) {
     return (
       <Suspense fallback={<p className="p-6 text-fg-muted">Loading GitLearn…</p>}>
-        <Welcome onStart={leaveWelcome} />
+        <Welcome onStart={leaveWelcome} onResume={resumeLesson} resumeTitle={resumeTitle} />
       </Suspense>
     );
   }
@@ -157,7 +180,7 @@ export default function App() {
       </a>
       <h1 className="sr-only">GitLearn — learn Git by doing</h1>
 
-      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 sm:gap-3">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface px-3 py-2 print:hidden sm:gap-3">
         <button type="button" onClick={() => setShowRail((v) => !v)}
           aria-expanded={showRail} aria-controls="gl-curriculum"
           className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-accent transition-colors hover:bg-surface-hover"
@@ -216,7 +239,7 @@ export default function App() {
 
         {/* The visualiser gets the most room on screen: reading it is the skill. */}
         <main id="gl-main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-2 lg:overflow-hidden">
-          <div className="flex shrink-0 flex-col gap-2 md:min-h-0 md:flex-[1.15] md:flex-row lg:shrink">
+          <div className={`flex shrink-0 flex-col gap-2 md:min-h-0 md:flex-[1.15] md:flex-row lg:shrink ${focusTerminal ? 'print:hidden md:hidden' : ''}`}>
             <div className="flex min-h-[240px] min-w-0 flex-col gap-2 md:min-h-0 md:flex-[1.6]">
               <ThreeTrees world={engine.world} onFillCommand={fillDraft} />
               <Card title="History" subtitle="commits, and the labels pointing at them"
@@ -231,7 +254,39 @@ export default function App() {
           </div>
 
           <Card title="Terminal" subtitle="real Git commands — try `git help`"
-            right={<CommandPalette onPick={setDraft} />}
+            right={(
+              <div className="flex flex-wrap items-center gap-1.5 print:hidden">
+                <Button size="sm" variant="subtle" aria-expanded={focusTerminal}
+                  onClick={() => setFocusTerminal((v) => !v)}
+                  title={focusTerminal ? 'Show the visualiser panels again' : 'Hide the visualiser to give the terminal the screen'}>
+                  {focusTerminal ? 'Show panels' : 'Focus terminal'}
+                </Button>
+                <Button size="sm" variant="subtle"
+                  onClick={() => {
+                    const text = engine.entries.map((e2) =>
+                      `${e2.prompt} ${e2.command}\n${[...e2.stdout, ...e2.stderr].join('\n')}`).join('\n');
+                    try { void navigator.clipboard?.writeText(text); } catch { /* clipboard unavailable */ }
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1600);
+                  }}
+                  aria-label="Copy the terminal transcript">
+                  {copied ? 'Copied!' : 'Copy'}
+                </Button>
+                <Button size="sm" variant="subtle" onClick={() => handleRun('clear')}
+                  aria-label="Clear the terminal output">
+                  Clear
+                </Button>
+                <span className="flex items-center gap-0.5" role="group" aria-label="Terminal text size">
+                  <Button size="sm" variant="ghost"
+                    onClick={() => setTermFontPx((v) => Math.max(11, (v ?? 12.5) - 1))}
+                    aria-label="Decrease terminal text size">A−</Button>
+                  <Button size="sm" variant="ghost"
+                    onClick={() => setTermFontPx((v) => Math.min(18, (v ?? 12.5) + 1))}
+                    aria-label="Increase terminal text size">A+</Button>
+                </span>
+                <CommandPalette onPick={setDraft} />
+              </div>
+            )}
             className="min-h-[210px] flex-1 md:min-h-[160px]" bodyClass="flex min-h-0 flex-col">
             <ConflictPanel world={engine.world} onFillCommand={setDraft} onWriteFile={writeFile} />
             <div className="min-h-0 flex-1">
@@ -242,6 +297,7 @@ export default function App() {
                 onRun={handleRun}
                 draft={draft}
                 onDraftChange={setDraft}
+                fontSize={termFontPx ?? undefined}
               />
             </div>
           </Card>
@@ -258,7 +314,7 @@ export default function App() {
         <div className="fixed inset-0 z-40 flex justify-end bg-black/60"
           onClick={closeDrawer} role="dialog" aria-modal="true"
           aria-label={drawer === 'lesson' ? `Lesson: ${lesson.lesson.title}` : 'Curriculum lessons'}>
-          <div className="gl-enter flex h-full w-full max-w-sm flex-col border-l border-border bg-surface"
+          <div ref={drawerBoxRef} className="gl-enter flex h-full w-full max-w-sm flex-col border-l border-border bg-surface"
             onClick={(e) => e.stopPropagation()}>
             <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-2">
               <span className="text-[12px] font-semibold uppercase tracking-[0.09em] text-fg-muted">
@@ -287,7 +343,7 @@ export default function App() {
         <Suspense fallback={null}>
           <ConceptMap
             progress={lesson.progress}
-            onClose={() => { setConceptMapOpen(false); focusTerminal(); }}
+            onClose={() => { setConceptMapOpen(false); focusTerminalInput(); }}
             onGoToLesson={goToLesson}
           />
         </Suspense>
@@ -301,6 +357,7 @@ export default function App() {
 function CommandPalette({ onPick }: { onPick: (cmd: string) => void }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
   const q = query.trim().toLowerCase();
@@ -310,7 +367,14 @@ function CommandPalette({ onPick }: { onPick: (cmd: string) => void }) {
   const close = () => {
     setOpen(false);
     setQuery('');
+    setActiveIndex(0);
     buttonRef.current?.focus();
+  };
+  const pickAt = (i: number) => {
+    const c = commands[i];
+    if (!c) return;
+    onPick(c.syntax.split('  |  ')[0]);
+    close();
   };
 
   return (
@@ -321,12 +385,19 @@ function CommandPalette({ onPick }: { onPick: (cmd: string) => void }) {
       {open && (
         <div className="gl-enter absolute right-0 top-9 z-40 w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-border bg-surface p-2 shadow-2xl"
           role="dialog" aria-label="All commands">
-          <input value={query} onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Escape') close(); }}
-            placeholder="Filter commands…" aria-label="Filter commands"
+          <input value={query} onChange={(e) => { setQuery(e.target.value); setActiveIndex(0); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') close();
+              else if (e.key === 'ArrowDown') { e.preventDefault(); setActiveIndex((v) => Math.min(v + 1, commands.length - 1)); }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); setActiveIndex((v) => Math.max(v - 1, 0)); }
+              else if (e.key === 'Enter') { e.preventDefault(); pickAt(activeIndex); }
+            }}
+            placeholder="Filter commands…  (↑↓ + Enter)" aria-label="Filter commands"
+            role="combobox" aria-expanded={open} aria-controls="gl-palette-list"
+            aria-activedescendant={commands[activeIndex] ? `gl-palette-opt-${activeIndex}` : undefined}
             enterKeyHint="search"
             className="mb-2 w-full rounded-lg border border-border bg-surface-raised px-2 py-1.5 text-[16px] text-fg placeholder:text-fg-subtle sm:text-[12px]" />
-          <ul className="gl-scroll max-h-80 space-y-0.5 overflow-y-auto" aria-label="Commands">
+          <ul id="gl-palette-list" role="listbox" className="gl-scroll max-h-80 space-y-0.5 overflow-y-auto" aria-label="Commands">
             {commands.length === 0 && (
               <li className="px-2 py-3 text-center text-[12px] text-fg-muted">
                 No commands match “{query}”.{' '}
@@ -335,12 +406,13 @@ function CommandPalette({ onPick }: { onPick: (cmd: string) => void }) {
                 </button>
               </li>
             )}
-            {commands.map((c) => (
-              <li key={`${c.namespace ?? 'git'}:${c.name}`}>
+            {commands.map((c, i) => (
+              <li key={`${c.namespace ?? 'git'}:${c.name}`} id={`gl-palette-opt-${i}`} role="option" aria-selected={i === activeIndex}>
                 <button type="button"
-                  onClick={() => { onPick(c.syntax.split('  |  ')[0]); setOpen(false); buttonRef.current?.focus(); }}
+                  onMouseEnter={() => setActiveIndex(i)}
+                  onClick={() => pickAt(i)}
                   aria-label={`Fill terminal with ${c.syntax.split('  |  ')[0]}`}
-                  className="w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-surface-hover">
+                  className={`w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-surface-hover ${i === activeIndex ? 'bg-surface-hover' : ''}`}>
                   <span className={`font-mono text-[11.5px] ${TONE_CLASS[toneFor(c.syntax)].split(' ')[0]}`}>
                     {c.syntax}
                   </span>

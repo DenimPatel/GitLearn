@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckIcon } from '../primitives';
 import { MODULES } from '../../curriculum/lessons';
 import { MODULE_TITLES } from '../../curriculum/concepts';
@@ -12,6 +12,10 @@ export function CurriculumRail({ progress, currentId, onSelect, onOpenConceptMap
   onReplayIntro: () => void;
 }) {
   const summary = progressSummary(progress);
+  const [query, setQuery] = useState('');
+  const nextIncomplete = MODULES.flatMap((g) => g.lessons).find(
+    (l) => !progress.completedLessons.includes(l.id),
+  );
   let counter = 0;
   const currentRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -33,6 +37,18 @@ export function CurriculumRail({ progress, currentId, onSelect, onOpenConceptMap
           <div className="h-full rounded-full bg-accent transition-[width] duration-500 motion-reduce:transition-none"
             style={{ width: `${summary.percent}%` }} />
         </div>
+        <div className="mt-2 flex gap-1.5">
+          <input value={query} onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search lessons…" aria-label="Search lessons"
+            className="min-w-0 flex-1 rounded-md border border-border bg-surface-raised px-2 py-1 text-[12px] text-fg placeholder:text-fg-subtle" />
+          {nextIncomplete && (
+            <button type="button" onClick={() => onSelect(nextIncomplete.id)}
+              className="min-h-[28px] shrink-0 rounded-md border border-accent/40 bg-accent/10 px-2 py-1 text-[11px] text-accent transition-colors hover:bg-accent/20"
+              aria-label={`Jump to next incomplete lesson: ${nextIncomplete.title}`}>
+              Next →
+            </button>
+          )}
+        </div>
         <button type="button" onClick={onOpenConceptMap}
           className="mt-2 w-full rounded-md border border-border bg-surface-raised px-2 py-1 text-left text-[11px] text-fg-muted transition-colors hover:bg-surface-hover hover:text-fg">
           Concept map
@@ -43,13 +59,18 @@ export function CurriculumRail({ progress, currentId, onSelect, onOpenConceptMap
       </div>
 
       <div className="gl-scroll min-h-0 flex-1 overflow-y-auto px-2 py-2" tabIndex={0} aria-label="Lesson list">
-        {MODULES.map((group) => (
+        {MODULES.map((group) => {
+          const visible = query
+            ? group.lessons.filter((l) => l.title.toLowerCase().includes(query.toLowerCase()))
+            : group.lessons;
+          if (query && !visible.length) return null;
+          return (
           <div key={group.module} className="mb-3 last:mb-0">
             <h2 className="mb-1 px-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-fg-subtle">
               {MODULE_TITLES[group.module]}
             </h2>
             <ul>
-              {group.lessons.map((lesson) => {
+              {visible.map((lesson) => {
                 counter++;
                 const done = progress.completedLessons.includes(lesson.id);
                 const active = lesson.id === currentId;
@@ -76,7 +97,8 @@ export function CurriculumRail({ progress, currentId, onSelect, onOpenConceptMap
               })}
             </ul>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       <div className="shrink-0 border-t border-border px-3 py-2">

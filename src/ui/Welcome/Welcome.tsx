@@ -13,7 +13,7 @@ import { LESSONS } from '../../curriculum/lessons';
  * The engine here is its own instance, so nothing typed on this screen touches
  * the lesson world.
  */
-export function Welcome({ onStart }: { onStart: () => void }) {
+export function Welcome({ onStart, onResume, resumeTitle }: { onStart: () => void; onResume?: () => void; resumeTitle?: string }) {
   const engine = useEngine();
   const [draft, setDraft] = useState('');
 
@@ -83,6 +83,11 @@ export function Welcome({ onStart }: { onStart: () => void }) {
             <Button variant="primary" onClick={onStart} className="gl-enter">Start learning →</Button>
           ) : (
             <Button variant="subtle" onClick={onStart}>Skip intro</Button>
+          )}
+          {onResume && resumeTitle && (
+            <Button variant="ghost" onClick={onResume} className="gl-enter">
+              Continue instead: {resumeTitle} →
+            </Button>
           )}
           {beat >= 2 && (
             <span className="text-[11.5px] text-fg-subtle">

@@ -33,6 +33,7 @@ it's just files.`,
       },
       {
         id: 'create',
+        doneWhen: 'notes.txt exists in the working directory list',
         goal: 'Create a file called notes.txt.',
         detail: 'Anything you create now is just a file. Git is not watching yet.',
         suggested: ['echo "some work" > notes.txt'],
@@ -74,6 +75,7 @@ there.** They are two separate things living in the same folder.`,
     steps: [
       {
         id: 'init',
+        doneWhen: 'a .git folder exists — the prompt shows (main)',
         goal: 'Turn this folder into a Git repository.',
         suggested: ['git init'],
         hints: ['The command is `git init`.'],
@@ -133,6 +135,7 @@ then make one more commit and watch the author change.`,
       },
       {
         id: 'commit',
+        doneWhen: 'the commit count becomes 1',
         goal: 'Make a commit and see the new author attached to it.',
         suggested: [
           'echo "a note" > notes.txt',

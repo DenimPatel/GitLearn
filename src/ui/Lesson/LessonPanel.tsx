@@ -109,6 +109,9 @@ export function LessonPanel(props: Props) {
                       {(active || done) && step.detail && (
                         <p className="mt-1 text-[11.5px] leading-relaxed text-fg-muted">{step.detail}</p>
                       )}
+                      {active && step.doneWhen && (
+                        <p className="mt-1 text-[11px] text-fg-subtle">Done when: {step.doneWhen}</p>
+                      )}
                     </div>
                   </div>
                 </li>

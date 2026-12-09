@@ -33,6 +33,8 @@ export interface LessonStep {
   id: string;
   goal: string;
   detail?: string;
+  /** IMP-117: optional plain-words success criterion shown under the goal. */
+  doneWhen?: string;
   /** Chips offered as scaffolding. The first is the canonical answer, used by
    *  "Show me" and asserted by the curriculum test. */
   suggested: string[];

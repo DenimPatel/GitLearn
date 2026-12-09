@@ -42,30 +42,30 @@ Baseline: ce45d02, 249 tests. Status flips to DONE as each lands; verification =
 - IMP-100 status sequencer banner (merging/rebasing/cherry-picking… with abort/continue hint). — DONE
 
 ## UI/UX/a11y (IMP-101..124)
-- IMP-101 Focus trap util applied to drawer + ConceptMap; background inert-ish (trap Tab).
-- IMP-102 Escape closes dialogs returning focus to trigger (drawer+concept map).
-- IMP-103 CommandPalette ↑/↓+Enter keyboard nav, aria-activedescendant.
-- IMP-104 Terminal completion list ↑/↓ selection.
-- IMP-105 Terminal font-size A-/A+ persisted (UI prefs).
-- IMP-106 Terminal header Copy transcript + Clear buttons.
-- IMP-107 CommitGraph keyboard nav (focusable rows, arrows, Enter).
-- IMP-108 CommitGraph legend (HEAD/branch/tag/remote chips explained).
-- IMP-109 CommitGraph sim-relative time ("t−3" ticks from latest commit).
-- IMP-110 ThreeTrees shows deleted tracked files (state + restore fill).
-- IMP-111 Inspector objects type filter chips.
-- IMP-112 Inspector refs search filter.
-- IMP-113 Curriculum rail lesson search filter.
-- IMP-114 Rail "Next incomplete" jump button.
-- IMP-115 ConceptMap text/state filter.
-- IMP-116 Welcome resume CTA on replay ("Continue: <next lesson>").
-- IMP-117 LessonPanel "Done when:" line from step check desc.
-- IMP-118 Focus-terminal toggle hiding visualiser panels (persisted).
-- IMP-119 Persist UI prefs (rail open, font size, focus mode) in `gitlearn.prefs.v1`.
-- IMP-120 Print stylesheet (hide chrome, show lesson+terminal text).
-- IMP-121 Small-target sweep: remaining <28px controls bumped (graph copy, palette rows).
-- IMP-122 ConceptMap arrow-key grid navigation.
-- IMP-123 Inspector reflog/stash rows click-to-fill (reset --hard / stash apply, fill-only labelled).
-- IMP-124 Terminal multiline paste executes lines sequentially.
+- IMP-101 Focus trap util applied to drawer + ConceptMap; background inert-ish (trap Tab). — DONE
+- IMP-102 Escape closes dialogs returning focus to trigger (drawer+concept map). — DONE
+- IMP-103 CommandPalette ↑/↓+Enter keyboard nav, aria-activedescendant. — DONE
+- IMP-104 Terminal completion list ↑/↓ selection. — DONE
+- IMP-105 Terminal font-size A-/A+ persisted (UI prefs). — DONE
+- IMP-106 Terminal header Copy transcript + Clear buttons. — DONE
+- IMP-107 CommitGraph keyboard nav (focusable rows, arrows, Enter). — DONE
+- IMP-108 CommitGraph legend (HEAD/branch/tag/remote chips explained). — DONE
+- IMP-109 CommitGraph sim-relative time ("t−3" ticks from latest commit). — DONE
+- IMP-110 ThreeTrees shows deleted tracked files (state + restore fill). — DONE
+- IMP-111 Inspector objects type filter chips. — DONE
+- IMP-112 Inspector refs search filter. — DONE
+- IMP-113 Curriculum rail lesson search filter. — DONE
+- IMP-114 Rail "Next incomplete" jump button. — DONE
+- IMP-115 ConceptMap text/state filter. — DONE
+- IMP-116 Welcome resume CTA on replay ("Continue: <next lesson>"). — DONE
+- IMP-117 LessonPanel "Done when:" line from step check desc. — DONE
+- IMP-118 Focus-terminal toggle hiding visualiser panels (persisted). — DONE
+- IMP-119 Persist UI prefs (rail open, font size, focus mode) in `gitlearn.prefs.v1`. — DONE
+- IMP-120 Print stylesheet (hide chrome, show lesson+terminal text). — DONE
+- IMP-121 Small-target sweep: remaining <28px controls bumped (graph copy, palette rows). — DONE
+- IMP-122 ConceptMap arrow-key grid navigation. — DONE
+- IMP-123 Inspector reflog/stash rows click-to-fill (reset --hard / stash apply, fill-only labelled). — DONE
+- IMP-124 Terminal multiline paste executes lines sequentially. — DONE
 
 ## Content (IMP-125..144)
 - IMP-125 Lesson: reading patches (log -p / show).

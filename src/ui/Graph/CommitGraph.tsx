@@ -127,7 +127,17 @@ export function CommitGraph({ repo, dim = false, showHead = true, emptyLabel = '
   };
 
   return (
-    <div className="gl-scroll h-full overflow-auto" tabIndex={0} aria-label={`Commit graph of ${repoLabel}`}>
+    <div className="gl-scroll h-full overflow-auto" tabIndex={0} aria-label={`Commit graph of ${repoLabel}`}
+        onKeyDown={(e) => {
+          // IMP-107: ↑/↓ moves through commit rows (Enter toggles natively).
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+          const rows = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[data-graph-row]')];
+          const idx = rows.indexOf(document.activeElement as HTMLButtonElement);
+          if (idx === -1) return;
+          e.preventDefault();
+          const next = idx + (e.key === 'ArrowDown' ? 1 : -1);
+          rows[Math.min(rows.length - 1, Math.max(0, next))]?.focus();
+        }}>
       <div className="relative" style={{ height, minWidth: '100%' }}>
         <svg className="pointer-events-none absolute left-0 top-0" width={width} height={height} aria-hidden>
           {edges.map((e, i) => (
@@ -142,7 +152,7 @@ export function CommitGraph({ repo, dim = false, showHead = true, emptyLabel = '
           const isOpen = selected === node.oid;
           return (
             <div key={node.oid} className="absolute left-0 right-0" style={{ top: node.y - ROW / 2, height: ROW }}>
-              <button type="button"
+              <button type="button" data-graph-row={node.oid}
                 onClick={() => setSelected(isOpen ? null : node.oid)}
                 aria-expanded={isOpen}
                 aria-label={`${repoLabel}: commit ${short(node.oid)}, ${firstLine(commit.message)}${isHead ? ', HEAD' : ''}`}
@@ -177,7 +187,7 @@ export function CommitGraph({ repo, dim = false, showHead = true, emptyLabel = '
                   <p className="mt-1.5 whitespace-pre-wrap border-t border-border pt-1.5 text-fg">{commit.message}</p>
                   <button type="button"
                     onClick={() => { try { void navigator.clipboard?.writeText(node.oid); } catch { /* clipboard unavailable */ } }}
-                    className="mt-1.5 rounded border border-border bg-surface px-1.5 py-0.5 text-[10px] text-fg-muted transition-colors hover:text-fg"
+                    className="mt-1.5 min-h-[28px] rounded border border-border bg-surface px-2 py-1 text-[11px] text-fg-muted transition-colors hover:text-fg"
                     aria-label={`Copy full commit hash ${node.oid}`}>
                     Copy full hash
                   </button>

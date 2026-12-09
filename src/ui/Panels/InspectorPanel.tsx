@@ -58,25 +58,30 @@ export function InspectorPanel({ world, onFillCommand }: { world: World; onFillC
       <div role="tabpanel" id={`inspector-panel-${tab}`} aria-labelledby={`inspector-tab-${tab}`} tabIndex={0}>
         {tab === 'refs' && <Refs repo={repo} onFillCommand={onFillCommand} />}
         {tab === 'objects' && <Objects repo={repo} />}
-        {tab === 'reflog' && <Reflog repo={repo} />}
-        {tab === 'stash' && <Stash repo={repo} />}
+        {tab === 'reflog' && <Reflog repo={repo} onFillCommand={onFillCommand} />}
+        {tab === 'stash' && <Stash repo={repo} onFillCommand={onFillCommand} />}
       </div>
     </Card>
   );
 }
 
 function Refs({ repo, onFillCommand }: { repo: Repository; onFillCommand?: (cmd: string) => void }) {
+  const [query, setQuery] = useState('');
   const groups = [
     { label: 'heads', refs: listBranches(repo) },
     { label: 'tags', refs: listTags(repo) },
     { label: 'remotes', refs: listRemoteRefs(repo) },
-  ].filter((g) => g.refs.length);
-
-  if (!groups.length) return <Empty>No refs yet — make a commit.</Empty>;
+  ].filter((g) => g.refs.length)
+    .map((g) => ({ ...g, refs: query ? g.refs.filter((r) => r.name.toLowerCase().includes(query.toLowerCase()) || r.short.toLowerCase().includes(query.toLowerCase())) : g.refs }))
+    .filter((g) => g.refs.length);
   const head = headOid(repo);
 
   return (
     <div className="space-y-2">
+      <input value={query} onChange={(e) => setQuery(e.target.value)}
+        placeholder="Filter refs…" aria-label="Filter refs"
+        className="w-full rounded-md border border-border bg-surface-raised px-2 py-1 font-mono text-[11px] text-fg placeholder:text-fg-subtle" />
+      {!groups.length && <Empty>No refs match “{query}”.</Empty>}
       {groups.map((g) => (
         <div key={g.label}>
           <p className="mb-0.5 text-[9.5px] uppercase tracking-wider text-fg-subtle">{g.label}</p>
@@ -113,15 +118,25 @@ function Refs({ repo, onFillCommand }: { repo: Repository; onFillCommand?: (cmd:
 }
 
 function Objects({ repo }: { repo: Repository }) {
+  const [typeFilter, setTypeFilter] = useState<string>('all');
   const counts = { blob: 0, tree: 0, commit: 0, tag: 0 };
   for (const o of Object.values(repo.objects)) counts[o.type]++;
   const all = Object.values(repo.objects);
-  const recent = all.slice(-40).reverse();
+  const filtered = typeFilter === 'all' ? all : all.filter((o) => o.type === typeFilter);
+  const recent = filtered.slice(-40).reverse();
   if (!all.length) return <Empty>No objects yet — make a commit and watch blobs appear here.</Empty>;
 
   return (
     <div>
-      <p className="mb-1 text-[11px] text-fg-subtle">Showing {recent.length} of {all.length} objects (newest first)</p>
+      <div className="mb-1.5 flex flex-wrap gap-1" role="group" aria-label="Filter objects by type">
+        {['all', 'commit', 'tree', 'blob', 'tag'].map((t) => (
+          <button key={t} type="button" onClick={() => setTypeFilter(t)} aria-pressed={typeFilter === t}
+            className={`min-h-[24px] rounded-md px-1.5 py-0.5 text-[10px] capitalize transition-colors ${typeFilter === t ? 'bg-accent/20 text-accent' : 'text-fg-subtle hover:text-fg-muted'}`}>
+            {t === 'all' ? 'All' : `${t}s`} ({t === 'all' ? all.length : all.filter((o) => o.type === t).length})
+          </button>
+        ))}
+      </div>
+      <p className="mb-1 text-[11px] text-fg-subtle">Showing {recent.length} of {filtered.length} {typeFilter === 'all' ? '' : `${typeFilter} `}objects (newest first)</p>
       <div className="mb-1.5 flex gap-3 border-b border-border pb-1.5 text-[11px] text-fg-subtle">
         {Object.entries(counts).map(([k, v]) => <span key={k}>{k} <span className="text-fg-muted">{v}</span></span>)}
       </div>
@@ -141,32 +156,54 @@ function Objects({ repo }: { repo: Repository }) {
   );
 }
 
-function Reflog({ repo }: { repo: Repository }) {
+function Reflog({ repo, onFillCommand }: { repo: Repository; onFillCommand?: (cmd: string) => void }) {
   const entries = repo.reflogs['HEAD'] ?? [];
   if (!entries.length) return <Empty>Nothing yet. The reflog fills as HEAD moves.</Empty>;
   return (
     <div>
-      {entries.map((e, i) => (
-        <div key={i} className="flex gap-2 py-px">
-          <span className="shrink-0 text-accent">{short(e.after)}</span>
-          <span className="shrink-0 text-fg-subtle">HEAD@{`{${i}}`}</span>
-          <span className="truncate text-fg-muted">{e.message}</span>
-        </div>
-      ))}
+      {entries.map((e, i) => {
+        const fill = `git reset --hard ${e.after}`;
+        const inner = (
+          <>
+            <span className="shrink-0 text-accent">{short(e.after)}</span>
+            <span className="shrink-0 text-fg-subtle">HEAD@{`{${i}}`}</span>
+            <span className="truncate text-fg-muted">{e.message}</span>
+          </>
+        );
+        return onFillCommand ? (
+          <button key={i} type="button" onClick={() => onFillCommand(fill)}
+            aria-label={`Fill terminal with ${fill} — fills only, does not run`}
+            title={`Fill: ${fill}`}
+            className="flex w-full gap-2 rounded px-0.5 py-0.5 text-left transition-colors hover:bg-surface-hover">{inner}</button>
+        ) : (
+          <div key={i} className="flex gap-2 py-px">{inner}</div>
+        );
+      })}
     </div>
   );
 }
 
-function Stash({ repo }: { repo: Repository }) {
+function Stash({ repo, onFillCommand }: { repo: Repository; onFillCommand?: (cmd: string) => void }) {
   if (!repo.stash.length) return <Empty>Stash is empty.</Empty>;
   return (
     <div>
-      {repo.stash.map((s, i) => (
-        <div key={s.oid} className="flex gap-2 py-px">
-          <span className="shrink-0 text-fg-subtle">stash@{`{${i}}`}</span>
-          <span className="truncate text-fg-muted">{s.message}</span>
-        </div>
-      ))}
+      {repo.stash.map((s, i) => {
+        const fill = `git stash apply stash@{${i}}`;
+        const inner = (
+          <>
+            <span className="shrink-0 text-fg-subtle">stash@{`{${i}}`}</span>
+            <span className="truncate text-fg-muted">{s.message}</span>
+          </>
+        );
+        return onFillCommand ? (
+          <button key={s.oid} type="button" onClick={() => onFillCommand(fill)}
+            aria-label={`Fill terminal with ${fill} — fills only, does not run`}
+            title={`Fill: ${fill}`}
+            className="flex w-full gap-2 rounded px-0.5 py-0.5 text-left transition-colors hover:bg-surface-hover">{inner}</button>
+        ) : (
+          <div key={s.oid} className="flex gap-2 py-px">{inner}</div>
+        );
+      })}
     </div>
   );
 }
