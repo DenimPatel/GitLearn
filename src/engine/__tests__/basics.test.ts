@@ -220,6 +220,138 @@ describe('git diff ranges (IMP-181)', () => {
   });
 });
 
+describe('malformed diff ranges and diff --cached two revs (IMP-293)', () => {
+  const diverged = () => run([
+    'git init',
+    'echo "base" > README.md',
+    'git add README.md',
+    'git commit -m "base"',
+    'git switch -c feature',
+    'echo "feature-line" > README.md',
+    'git add README.md',
+    'git commit -m "feature change"',
+    'git switch main',
+    'echo "main-line" > README.md',
+    'git add README.md',
+    'git commit -m "main change"',
+  ]);
+
+  it('refuses git diff A..B..C with exit 128 naming the malformed range, never truncating to A..B', () => {
+    const w = diverged();
+    for (const cmd of [
+      'git diff main..feature..main',
+      'git diff main..feature..foo',
+      'git diff ..feature..main',
+      'git diff main..feature..',
+      'git diff main...feature..foo',
+      'git diff --stat main..feature..main',
+      'git diff --cached main..feature..main',
+    ]) {
+      const token = cmd.split(' ').pop()!;
+      const r = exec(w, cmd);
+      expect(r.exitCode, cmd).toBe(128);
+      expect(r.stdout, cmd).toEqual([]);
+      const err = r.stderr.join('\n');
+      expect(err, cmd).toContain(token);
+      expect(err, cmd).toContain('malformed');
+      expect(r.world, cmd).toBe(w);
+    }
+  });
+
+  it('git diff A....B refuses with symmetric guidance naming the typed token and correct suggestions', () => {
+    const w = diverged();
+    for (const [cmd, fwd, rev] of [
+      ['git diff main....feature', 'git diff main..feature', 'git diff feature..main'],
+      ['git diff main.....feature', 'git diff main..feature', 'git diff feature..main'],
+      ['git diff ....feature', 'git diff HEAD..feature', 'git diff feature..HEAD'],
+      ['git diff main....', 'git diff main..HEAD', 'git diff HEAD..main'],
+    ] as const) {
+      const token = cmd.split(' ').pop()!;
+      const r = exec(w, cmd);
+      expect(r.exitCode, cmd).not.toBe(0);
+      expect(r.stdout, cmd).toEqual([]);
+      const err = r.stderr.join('\n');
+      expect(err, cmd).toContain('symmetric');
+      expect(err, cmd).toContain(`'${token}'`);
+      expect(err, cmd).toContain(fwd);
+      expect(err, cmd).toContain(rev);
+      expect(err, cmd).not.toContain('.feature..main');
+      expect(err, cmd).not.toContain('git diff main...feature');
+      expect(err, cmd).not.toContain('git diff HEAD...feature');
+      expect(r.world, cmd).toBe(w);
+    }
+  });
+
+  it('git diff --cached with two revs (separate or A..B) exits 129 usage instead of ignoring one', () => {
+    const w = diverged();
+    for (const cmd of [
+      'git diff --cached main feature',
+      'git diff --staged main feature',
+      'git diff --cached main..feature',
+      'git diff --staged main..feature',
+      'git diff --cached main..main',
+      'git diff --cached main feature -- README.md',
+      'git diff --stat --cached main..feature',
+    ]) {
+      const r = exec(w, cmd);
+      expect(r.exitCode, cmd).toBe(129);
+      expect(r.stdout, cmd).toEqual([]);
+      const err = r.stderr.join('\n');
+      expect(err, cmd).toContain('usage: git diff');
+      expect(err, cmd).toContain('--cached');
+      expect(r.world, cmd).toBe(w);
+    }
+
+    // An unknown side of a --cached range is still a 128 unknown revision,
+    // as in real git, not masked by the two-rev usage refusal.
+    const bad = exec(w, 'git diff --cached nope..feature');
+    expect(bad.exitCode).toBe(128);
+    expect(bad.stderr.join('\n')).toContain('nope');
+  });
+
+  it('git diff --cached alone and with one rev keep working; well-formed ranges unchanged', () => {
+    let w = diverged();
+    w = run(['echo "staged-line" > README.md', 'git add README.md'], w);
+
+    const plain = exec(w, 'git diff --cached');
+    expect(plain.exitCode).toBe(0);
+    expect(plain.stdout.join('\n')).toContain('-main-line');
+    expect(plain.stdout.join('\n')).toContain('+staged-line');
+
+    const oneRev = exec(w, 'git diff --cached main');
+    expect(oneRev.exitCode).toBe(0);
+    expect(oneRev.stdout.join('\n')).toContain('-main-line');
+    expect(oneRev.stdout.join('\n')).toContain('+staged-line');
+
+    const otherRev = exec(w, 'git diff --cached feature');
+    expect(otherRev.exitCode).toBe(0);
+    expect(otherRev.stdout.join('\n')).toContain('-feature-line');
+    expect(otherRev.stdout.join('\n')).toContain('+staged-line');
+
+    const range = exec(w, 'git diff main..feature');
+    expect(range.exitCode).toBe(0);
+    expect(range.stdout.join('\n')).toContain('-main-line');
+    expect(range.stdout.join('\n')).toContain('+feature-line');
+
+    const twoArg = exec(w, 'git diff main feature');
+    expect(twoArg.exitCode).toBe(0);
+    expect(twoArg.stdout.join('\n')).toContain('+feature-line');
+  });
+
+  it('a malformed-looking pathspec after -- still diffs the file', () => {
+    const w = run([
+      'git init',
+      'echo "v1" > a..b..c.txt',
+      'git add .',
+      'git commit -m "base"',
+      'echo "v2" > a..b..c.txt',
+    ]);
+    const r = exec(w, 'git diff -- a..b..c.txt');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.join('\n')).toContain('+v2');
+  });
+});
+
 describe('git add -u / --update (tracked files only)', () => {
   const base = () => run([
     'git init',

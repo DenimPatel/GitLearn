@@ -616,12 +616,28 @@ const diff: CommandSpec = {
     // Only tokens before `--` count: after it, `...` is an ordinary pathspec.
     const preDashDash = dashDashAt === -1 ? args.raw : args.raw.slice(0, dashDashAt);
     const isRangeToken = (x: string) => x.includes('..') && preDashDash.includes(x);
+    // IMP-293: classify each range token by its dot-runs. A single run of
+    // exactly `..` is well-formed (expanded below); a single run of 3+ dots
+    // is the symmetric form (IMP-181, extended here to `A....B` whose split
+    // on the first `...` used to garble the suggestion to `.feature..main`);
+    // more than one run (`A..B..C`, `A...B..C`, ...) is malformed — real git
+    // exits 128 naming the whole token, so never truncate it to `A..B`.
     for (const p of args.positionals) {
-      if (!isRangeToken(p) || !p.includes('...')) continue;
-      const [a, b] = p.split('...');
-      const from = a || 'HEAD';
-      const to = b || 'HEAD';
-      throw E.shell(`error: the symmetric form '${p}' (A...B) is unsupported for git diff in this simulator. Use 'git diff ${from}..${to}' or 'git diff ${to}..${from}' instead.`);
+      if (!isRangeToken(p)) continue;
+      const runs = [...p.matchAll(/\.{2,}/g)];
+      if (runs.length !== 1) {
+        throw new GitError([
+          `fatal: ambiguous argument '${p}': unknown revision or path not in the working tree.`,
+          `error: '${p}' is a malformed range; a diff range has exactly one '..' or '...' separator.`,
+        ], 128, [], 'malformed-range');
+      }
+      const run = runs[0][0];
+      if (run.length >= 3) {
+        const at = runs[0].index ?? 0;
+        const from = p.slice(0, at) || 'HEAD';
+        const to = p.slice(at + run.length) || 'HEAD';
+        throw E.shell(`error: the symmetric form '${p}' (A...B) is unsupported for git diff in this simulator. Use 'git diff ${from}..${to}' or 'git diff ${to}..${from}' instead.`);
+      }
     }
     const pathFilters = dashDashAt === -1
       ? args.positionals.filter((x) => tryRevParse(repo, x) === null && !isRangeToken(x))
@@ -635,6 +651,24 @@ const diff: CommandSpec = {
     }
     const wantStat = args.flags.stat !== undefined;
     const wantShortstat = args.flags.shortstat !== undefined;
+
+    // IMP-293: `--cached`/`--staged` accepts at most one commit in real git;
+    // two revs (separate args or an expanded `A..B`) exit 129 with usage, not
+    // a staged-vs-first-rev diff silently ignoring the second. An unknown
+    // rev still fails 128 first, as real git resolves revisions before the
+    // usage check (separate unknown args never reach revArgs, and range
+    // sides are resolved here before the refusal).
+    if (staged && revArgs.length >= 2) {
+      for (const r of revArgs) revParse(repo, r);
+      throw new GitError([
+        'usage: git diff [<options>] [<commit>] [--] [<path>...]',
+        '     or: git diff [<options>] --cached [--merge-base] [<commit>] [--] [<path>...]',
+        '     or: git diff [<options>] [--merge-base] <commit> [<commit>...] <commit> [--] [<path>...]',
+        '     or: git diff [<options>] <commit>...<commit> [--] [<path>...]',
+        '     or: git diff [<options>] <blob> <blob>',
+        '     or: git diff [<options>] --no-index [--] <path> <path>',
+      ], 129, [], 'diff-usage');
+    }
 
     interface Change { path: string; before: string; after: string }
     const changes: Change[] = [];
