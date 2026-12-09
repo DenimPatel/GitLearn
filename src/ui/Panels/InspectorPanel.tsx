@@ -13,6 +13,7 @@ type Tab = 'objects' | 'refs' | 'reflog' | 'stash';
  *  in the database. */
 export function InspectorPanel({ world, onFillCommand }: { world: World; onFillCommand?: (cmd: string) => void }) {
   const [tab, setTab] = useState<Tab>('refs');
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const repo = world.local;
 
   if (!repo.initialized) return <Card title="Inspector"><Empty>No repository yet.</Empty></Card>;
@@ -24,7 +25,6 @@ export function InspectorPanel({ world, onFillCommand }: { world: World; onFillC
     { id: 'stash', label: 'Stash', count: repo.stash.length },
   ];
 
-  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const onTabKey = (e: KeyboardEvent, index: number) => {
     if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
     e.preventDefault();
@@ -46,7 +46,7 @@ export function InspectorPanel({ world, onFillCommand }: { world: World; onFillC
               tabIndex={tab === t.id ? 0 : -1}
               ref={(el) => { tabRefs.current[i] = el; }}
               onClick={() => setTab(t.id)}
-              className={`min-h-[28px] rounded-md px-2 py-1 text-[11px] transition-colors ${
+              className={`min-h-[28px] rounded-md px-1.5 py-1 text-[10px] transition-colors ${
                 tab === t.id ? 'bg-accent/20 text-accent' : 'text-fg-subtle hover:text-fg-muted'}`}>
               {t.label} <span>{t.count}</span>
             </button>

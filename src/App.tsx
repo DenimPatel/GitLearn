@@ -178,7 +178,7 @@ export default function App() {
           ))}
         </div>
 
-        <p className="ml-auto hidden max-w-[16rem] truncate text-[12px] text-fg-subtle xl:block">
+        <p className="ml-auto hidden whitespace-nowrap text-[12px] text-fg-subtle xl:block">
           {mode === 'learn'
             ? 'Type real Git commands. Nothing here can break.'
             : 'Free play — every command available, no goals.'}

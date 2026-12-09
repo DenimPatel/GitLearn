@@ -131,4 +131,4 @@ Status updated as each lands. Verification for all: `npm test` + `npm run build`
 ### IMP-061 — SECURITY.md + responsible scope note (no server, localStorage schema)
 - Status: DONE. Files: SECURITY.md.
 ### IMP-062 — Final regression: screenshots desktop+mobile, zero console errors, FINAL_REPORT
-- Status: DONE at end. Files: .improve/FINAL_REPORT.md.
+- Status: DONE - Playwright welcome/main desktop+mobile verified; live testing caught & fixed an Inspector hooks-order crash; FINAL_REPORT.md written. Verified: npm run check (249 pass).
