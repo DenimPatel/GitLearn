@@ -18,6 +18,7 @@ const catFile: CommandSpec = {
   syntax: 'git cat-file -p <oid>',
   flags: [{ long: 'pretty', short: 'p', arg: 'none' }, { long: 'type', short: 't', arg: 'none' }],
   concepts: ['object-database', 'blob', 'tree', 'commit-object'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const oid = revParseObject(repo, args.positionals[0] ?? HEAD);
@@ -63,6 +64,7 @@ const lsFiles: CommandSpec = {
     { long: 'modified', short: 'm', arg: 'none' }, { long: 'exclude-standard', arg: 'none' },
   ],
   concepts: ['index', 'merge-stages', 'conflict-resolution'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     if (args.flags.unmerged !== undefined) {
@@ -94,6 +96,7 @@ const lsTree: CommandSpec = {
   syntax: 'git ls-tree <commit>',
   flags: [{ long: 'recursive', short: 'r', arg: 'none' }],
   concepts: ['tree', 'object-database', 'snapshot'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const oid = revParse(repo, args.positionals[0] ?? HEAD);
@@ -113,6 +116,7 @@ const revParseCmd: CommandSpec = {
   syntax: 'git rev-parse HEAD',
   flags: [{ long: 'short', arg: 'none' }, { long: 'abbrev-ref', arg: 'none' }],
   concepts: ['ref', 'revision'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const rev = args.positionals[0] ?? HEAD;
@@ -129,6 +133,7 @@ const revParseCmd: CommandSpec = {
 const showRef: CommandSpec = {
   name: 'show-ref', summary: 'List every ref and what it points at',
   syntax: 'git show-ref', flags: [], concepts: ['ref', 'branch', 'tag'],
+  readonly: true,
   handler: ({ world, out }) => {
     const repo = requireRepo(world);
     for (const b of [...listBranches(repo), ...listTags(repo)]) out.line(`${b.oid} ${b.name}`);
@@ -142,6 +147,7 @@ const checkIgnore: CommandSpec = {
   syntax: 'git check-ignore -v <path>',
   flags: [{ long: 'verbose', short: 'v', arg: 'none' }, { long: 'non-matching', arg: 'none' }],
   concepts: ['gitignore', 'untracked'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     if (!args.positionals.length) throw E.shell('usage: git check-ignore [-v] <path>...');
@@ -165,6 +171,7 @@ const countObjects: CommandSpec = {
   syntax: 'git count-objects -v',
   flags: [{ long: 'verbose', short: 'v', arg: 'none' }],
   concepts: ['object-database'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const all = Object.values(repo.objects);
@@ -224,6 +231,7 @@ const revList: CommandSpec = {
     { long: 'all', arg: 'none' },
   ],
   concepts: ['plumbing', 'history', 'dag'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     let oids: import('../types').Oid[];
@@ -248,6 +256,7 @@ const mergeBaseCmd: CommandSpec = {
   syntax: 'git merge-base <a> <b>',
   flags: [{ long: 'is-ancestor', arg: 'none' }],
   concepts: ['merge-base', 'dag', 'plumbing'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const [a, b] = args.positionals;

@@ -283,6 +283,7 @@ const statusCmd: CommandSpec = {
   syntax: 'git status [-s]',
   flags: [{ long: 'short', short: 's', arg: 'none' }],
   concepts: ['three-trees', 'index', 'working-directory'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     if (args.flags.short !== undefined) {
@@ -325,6 +326,7 @@ const log: CommandSpec = {
     { long: 'pickaxe', short: 'S', arg: 'required' },
   ],
   concepts: ['history', 'dag', 'parent'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     // IMP-065: `git log -- <path>` filters by path; `^rev` excludes a rev's ancestry.
@@ -494,6 +496,7 @@ function decorate(repo: Repository, oid: Oid): string {
 const show: CommandSpec = {
   name: 'show', summary: 'Show a commit and the change it introduced',
   syntax: 'git show <commit> [--stat]', flags: [{ long: 'stat', arg: 'none' }, { long: 'shortstat', arg: 'none' }], concepts: ['commit-object', 'diff'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     // IMP-042: `git show HEAD~1:README.md` prints that revision's file.
@@ -549,6 +552,7 @@ const diff: CommandSpec = {
     { long: 'staged', arg: 'none' }, { long: 'cached', arg: 'none' }, { long: 'stat', arg: 'none' }, { long: 'shortstat', arg: 'none' },
   ],
   concepts: ['three-trees', 'diff'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const head = headOid(repo);

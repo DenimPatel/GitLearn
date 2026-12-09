@@ -5,12 +5,33 @@ import type { Index, Oid, Repository, TreeEntry } from './types';
  *  in the engine (status, diff, merge) actually wants. */
 export type FlatTree = Record<string, Oid>;
 
+// IMP-145: trees are immutable and content-addressed, so flattening can be
+// memoized per object-database snapshot. Keyed by the objects record itself
+// (immer replaces it on write, which naturally invalidates). Callers get a
+// shallow copy — several call sites assign into the result.
+const flattenCache = new WeakMap<object, Map<string, FlatTree>>();
+
 export function flattenTree(repo: Repository, treeOid: Oid | null, prefix = ''): FlatTree {
+  if (!treeOid) return {};
+  if (!prefix) {
+    let perRepo = flattenCache.get(repo.objects);
+    const hit = perRepo?.get(treeOid);
+    if (hit) return { ...hit };
+    const flat = flattenTreeInner(repo, treeOid, '');
+    if (!perRepo) { perRepo = new Map(); flattenCache.set(repo.objects, perRepo); }
+    if (perRepo.size > 512) perRepo.clear();
+    perRepo.set(treeOid, flat);
+    return { ...flat };
+  }
+  return flattenTreeInner(repo, treeOid, prefix);
+}
+
+function flattenTreeInner(repo: Repository, treeOid: Oid | null, prefix = ''): FlatTree {
   if (!treeOid) return {};
   const out: FlatTree = {};
   for (const e of readTree(repo, treeOid).entries) {
     const p = prefix ? `${prefix}/${e.name}` : e.name;
-    if (e.mode === '40000') Object.assign(out, flattenTree(repo, e.oid, p));
+    if (e.mode === '40000') Object.assign(out, flattenTreeInner(repo, e.oid, p));
     else out[p] = e.oid;
   }
   return out;

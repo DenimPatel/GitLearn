@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useRef, useState, type KeyboardEvent } from 'react';
 import { Card, Empty } from '../primitives';
 import { unmergedPaths } from '../../engine/gitIndex';
 import { listBranches, listRemoteRefs, listTags, headOid, shortenRef } from '../../engine/refs';
@@ -11,7 +11,7 @@ type Tab = 'objects' | 'refs' | 'reflog' | 'stash';
  *  Several lessons ask the learner to look in here, because "nothing is lost"
  *  is much more convincing when you can see the unreferenced commit sitting
  *  in the database. */
-export function InspectorPanel({ world, onFillCommand }: { world: World; onFillCommand?: (cmd: string) => void }) {
+function InspectorPanelImpl({ world, onFillCommand }: { world: World; onFillCommand?: (cmd: string) => void }) {
   const [tab, setTab] = useState<Tab>('refs');
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const repo = world.local;
@@ -210,3 +210,5 @@ function Stash({ repo, onFillCommand }: { repo: Repository; onFillCommand?: (cmd
 
 export const conflictCount = (repo: Repository): number => unmergedPaths(repo.index).length;
 export const refName = shortenRef;
+
+export const InspectorPanel = memo(InspectorPanelImpl);

@@ -66,8 +66,9 @@ const gh: CommandSpec = {
       const sourceTip = resolveRefToOid(origin, branchRef(source))!;
       const targetTip = resolveRefToOid(origin, branchRef(target))!;
       const base = mergeBase(origin, sourceTip, targetTip);
-      const commits = walkHistory(origin, [sourceTip])
-        .filter((c) => !base || !walkHistory(origin, [base]).includes(c));
+      // IMP-149: one reachability set for the base (was a full re-walk per commit).
+      const baseSet = base ? new Set(walkHistory(origin, [base])) : new Set<Oid>();
+      const commits = walkHistory(origin, [sourceTip]).filter((c) => !baseSet.has(c));
 
       const id = world.hosting.pullRequests.length + 1;
       const title = (args.flags.title as string[] | undefined)?.[0]

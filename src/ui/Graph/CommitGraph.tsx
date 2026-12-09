@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { readCommit, firstLine, short } from '../../engine/objects';
 import {
   currentBranchName, headOid, headsPrefix, isDetached, remotesPrefix, tagsPrefix,
@@ -35,7 +35,9 @@ function layout(repo: Repository) {
     return rank(a.name) - rank(b.name) || (a.name < b.name ? -1 : 1);
   });
 
-  const order = walkHistory(repo, tips.map((t) => t.oid));
+  // IMP-148: several refs often point at the same commit (branch + its
+  // remote-tracking twin). Walk each distinct tip once.
+  const order = walkHistory(repo, [...new Set(tips.map((t) => t.oid))]);
   const rowOf = new Map<Oid, number>(order.map((oid, i) => [oid, i]));
 
   const laneOf = new Map<Oid, number>();
@@ -92,7 +94,7 @@ function RefLabel({ label, kind }: { label: string; kind: string }) {
   );
 }
 
-export function CommitGraph({ repo, dim = false, showHead = true, emptyLabel = 'No commits yet', repoLabel = 'your repo' }: {
+function CommitGraphImpl({ repo, dim = false, showHead = true, emptyLabel = 'No commits yet', repoLabel = 'your repo' }: {
   repo: Repository; dim?: boolean; showHead?: boolean; emptyLabel?: string; repoLabel?: string;
 }) {
   void dim; // IMP-017: remote graph is no longer dimmed (contrast)
@@ -207,3 +209,5 @@ const Row = ({ k, v }: { k: string; v: string }) => (
     <span className="truncate text-fg-muted" title={v}>{v}</span>
   </div>
 );
+
+export const CommitGraph = memo(CommitGraphImpl);

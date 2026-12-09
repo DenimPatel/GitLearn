@@ -1,7 +1,7 @@
 import { indexFlat, unmergedPaths } from './gitIndex';
 import { flatTreeOfCommit } from './trees';
 import { headOid, currentBranchName, isDetached, currentBranchRef, shortenRef } from './refs';
-import { ignored, worktreeFlat } from './worktree';
+import { ignoredChecker, worktreeFlat } from './worktree';
 import { mergeBase } from './merge/mergeBase';
 import { walkHistory } from './refs';
 import type { Repository } from './types';
@@ -52,10 +52,11 @@ export function status(repo: Repository): StatusReport {
 
   const unstaged: { path: string; state: FileState }[] = [];
   const untracked: string[] = [];
+  const isIgnoredPath = ignoredChecker(repo);
   for (const p of new Set([...Object.keys(idx), ...Object.keys(wt)])) {
     if (unmergedSet.has(p)) continue;
     if (!(p in idx)) {
-      if (!ignored(repo, p)) untracked.push(p);
+      if (!isIgnoredPath(p)) untracked.push(p);
       continue;
     }
     if (idx[p] === wt[p]) continue;

@@ -151,6 +151,15 @@ function executeInner(world: World, command: string, aliasDepth: number): Comman
     const args = parseArgs(spec.name, rest, spec.flags, trimmed);
     if (redirect) args.flags['__redirect'] = [redirect.op, redirect.path];
 
+    // IMP-150: read-only commands skip the immer draft entirely. The handler
+    // receives a shallow world copy (nested state shared and treated as
+    // immutable by contract of `readonly`); history is appended shallowly.
+    if (spec.readonly && !redirect) {
+      const w: World = { ...world, history: [...world.history.slice(-999), trimmed] };
+      spec.handler({ world: w, args, out });
+      return { world: w, command, stdout, stderr, exitCode, events };
+    }
+
     const next = produce(world, (draft) => {
       const w = draft as World;
       // Keep the two repositories on one shared clock so commit times are

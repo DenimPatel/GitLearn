@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Button, CheckIcon } from '../primitives';
 import { Markdown } from './Markdown';
 import { HintBlock, Prediction } from './Prediction';
@@ -26,7 +26,7 @@ interface Props {
   world?: World;
 }
 
-export function LessonPanel(props: Props) {
+function LessonPanelImpl(props: Props) {
   const {
     lesson, stepIndex, completedSteps, lessonComplete, hintLevel,
     lessonNumber, lessonTotal, onShowHint, onFillCommand, onResetStep,
@@ -192,3 +192,5 @@ export function LessonPanel(props: Props) {
     </div>
   );
 }
+
+export const LessonPanel = memo(LessonPanelImpl);

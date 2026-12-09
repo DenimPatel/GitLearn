@@ -163,17 +163,46 @@ export function walkHistory(repo: Repository, tips: Oid[]): Oid[] {
     readCommit(repo, b).committer.timestamp - readCommit(repo, a).committer.timestamp
     || (a < b ? -1 : a > b ? 1 : 0);
 
-  const ready = [...reachable].filter((oid) => pendingChildren.get(oid) === 0);
+  // IMP-147: binary heap over the ready set (was sort+shift per pop: O(n² log n)).
+  const heap: Oid[] = [];
+  const heapPush = (oid: Oid) => {
+    heap.push(oid);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (newestFirst(heap[parent], heap[i]) <= 0) break;
+      [heap[parent], heap[i]] = [heap[i], heap[parent]];
+      i = parent;
+    }
+  };
+  const heapPop = (): Oid => {
+    const top = heap[0];
+    const last = heap.pop()!;
+    if (heap.length) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1, r = l + 1;
+        let smallest = i;
+        if (l < heap.length && newestFirst(heap[l], heap[smallest]) < 0) smallest = l;
+        if (r < heap.length && newestFirst(heap[r], heap[smallest]) < 0) smallest = r;
+        if (smallest === i) break;
+        [heap[smallest], heap[i]] = [heap[i], heap[smallest]];
+        i = smallest;
+      }
+    }
+    return top;
+  };
+  for (const oid of reachable) if (pendingChildren.get(oid) === 0) heapPush(oid);
   const out: Oid[] = [];
-  while (ready.length) {
-    ready.sort(newestFirst);
-    const oid = ready.shift()!;
+  while (heap.length) {
+    const oid = heapPop();
     out.push(oid);
     for (const p of readCommit(repo, oid).parents) {
       if (!reachable.has(p)) continue;
       const remaining = (pendingChildren.get(p) ?? 0) - 1;
       pendingChildren.set(p, remaining);
-      if (remaining === 0) ready.push(p);
+      if (remaining === 0) heapPush(p);
     }
   }
   return out;

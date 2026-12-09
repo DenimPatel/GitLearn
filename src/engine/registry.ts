@@ -27,6 +27,8 @@ export interface CommandSpec {
   handler: (ctx: CommandContext) => void;
   /** Curriculum concepts this command exercises; feeds mastery tracking. */
   concepts: string[];
+  /** IMP-150: handler never mutates — execute() may skip the immer draft. */
+  readonly?: boolean;
   /** Shell builtins live in the same registry so the terminal isn't a lie. */
   namespace?: 'git' | 'shell';
 }

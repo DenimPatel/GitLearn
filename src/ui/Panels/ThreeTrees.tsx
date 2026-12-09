@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Badge, Card, Empty } from '../primitives';
 import { status, type FileState } from '../../engine/status';
 import { indexFlat, unmergedPaths } from '../../engine/gitIndex';
@@ -52,7 +53,7 @@ function Column({ title, hint, files, tone, onFillCommand }: {
  * curriculum is explained as moving a file from one of these columns to the
  * next, so the picture has to be on screen while the command runs.
  */
-export function ThreeTrees({ world, onFillCommand }: { world: World; onFillCommand?: (cmd: string) => void }) {
+function ThreeTreesImpl({ world, onFillCommand }: { world: World; onFillCommand?: (cmd: string) => void }) {
   const repo = world.local;
   if (!repo.initialized) {
     return (
@@ -132,3 +133,5 @@ function Arrow({ label }: { label: string }) {
     </div>
   );
 }
+
+export const ThreeTrees = memo(ThreeTreesImpl);

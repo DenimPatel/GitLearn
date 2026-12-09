@@ -90,21 +90,21 @@ Baseline: ce45d02, 249 tests. Status flips to DONE as each lands; verification =
 - IMP-144 Clone lesson: --bare step (bare remote concept practised). — DONE
 
 ## Quality/perf/tooling/docs (IMP-145..162)
-- IMP-145 flattenTree WeakMap memoization.
-- IMP-146 status(): parse ignore once per call; content-hash cache.
-- IMP-147 walkHistory heap-based topo (no sort+shift per pop).
-- IMP-148 visibleTips single-pass reachable/tips computation.
-- IMP-149 hosting reachableCommits single set (no re-walk in filter).
-- IMP-150 React.memo panels + read-only execute fast path (spec.readonly) w/ history shallow-append.
-- IMP-151 index.html: description, OG/Twitter, canonical, manifest link.
-- IMP-152 manifest.webmanifest + icon (inline SVG data URI).
-- IMP-153 vendor chunk split (react/manualChunks).
-- IMP-154 Bundle size budget script wired into `check`.
-- IMP-155 jsdom UI component tests (Prediction, Markdown, ThreeTrees deleted row).
-- IMP-156 Coverage script (@vitest/coverage-v8) `npm run coverage`.
-- IMP-157 CI: Node 18/20 matrix + dist artifact upload (main only).
-- IMP-158 Dependabot config (npm + actions, weekly, grouped).
-- IMP-159 .nvmrc.
-- IMP-160 CONTRIBUTING.md (setup, lesson authoring, checks, commit style).
-- IMP-161 CHANGELOG.md (round 1+2 Unreleased).
+- IMP-145 flattenTree WeakMap memoization. — DONE
+- IMP-146 status(): parse ignore once per call; content-hash cache. — DONE
+- IMP-147 walkHistory heap-based topo (no sort+shift per pop). — DONE
+- IMP-148 visibleTips single-pass reachable/tips computation. — DONE
+- IMP-149 hosting reachableCommits single set (no re-walk in filter). — DONE
+- IMP-150 React.memo panels + read-only execute fast path (spec.readonly) w/ history shallow-append. — DONE
+- IMP-151 index.html: description, OG/Twitter, canonical, manifest link. — DONE
+- IMP-152 manifest.webmanifest + icon (inline SVG data URI). — DONE
+- IMP-153 vendor chunk split (react/manualChunks). — DONE
+- IMP-154 Bundle size budget script wired into `check`. — DONE
+- IMP-155 jsdom UI component tests (Prediction, Markdown, ThreeTrees deleted row). — DONE
+- IMP-156 Coverage script (@vitest/coverage-v8) `npm run coverage`. — DONE
+- IMP-157 CI: Node 18/20 matrix + dist artifact upload (main only). — DONE
+- IMP-158 Dependabot config (npm + actions, weekly, grouped). — DONE
+- IMP-159 .nvmrc. — DONE
+- IMP-160 CONTRIBUTING.md (setup, lesson authoring, checks, commit style). — DONE
+- IMP-161 CHANGELOG.md (round 1+2 Unreleased). — DONE
 - IMP-162 README screenshots section (docs/img from verified captures) + feature list sync.

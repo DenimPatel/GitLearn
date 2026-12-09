@@ -49,6 +49,24 @@ export function ignorePatterns(repo: Repository): string[] {
 
 /** IMP-038: .gitignore files in nested directories apply to their subtree,
  *  with patterns interpreted relative to that directory. */
+/** IMP-146: build the pattern list once, then test many paths (status does). */
+export function ignoredChecker(repo: Repository): (path: string) => boolean {
+  const rootPatterns = ignorePatterns(repo);
+  const nested: { dir: string; patterns: string[] }[] = [];
+  for (const [file, content] of Object.entries(repo.worktree.files)) {
+    if (!file.endsWith('/.gitignore')) continue;
+    nested.push({ dir: file.slice(0, -'/.gitignore'.length), patterns: parseIgnore(content) });
+  }
+  return (path: string): boolean => {
+    if (path === '.gitignore' || path.endsWith('/.gitignore')) return false;
+    if (isIgnored(path, rootPatterns)) return true;
+    for (const { dir, patterns } of nested) {
+      if (path.startsWith(dir + '/') && isIgnored(path.slice(dir.length + 1), patterns)) return true;
+    }
+    return false;
+  };
+}
+
 export const ignored = (repo: Repository, path: string): boolean => {
   if (path === '.gitignore' || path.endsWith('/.gitignore')) return false;
   if (isIgnored(path, ignorePatterns(repo))) return true;
@@ -71,10 +89,19 @@ export function blobFromWorktree(repo: Repository, path: string): Oid {
 /** The working tree as path -> oid, for comparison against a tree or the index.
  *  Hashes without storing: this runs on read-only queries like `git status`,
  *  which must never mutate the object database. */
+// IMP-146: identical contents hash identically — cache by content string.
+const hashCache = new Map<string, Oid>();
+
 export function worktreeFlat(repo: Repository): FlatTree {
   const out: FlatTree = {};
   for (const [path, content] of Object.entries(repo.worktree.files)) {
-    out[path] = hashObject({ type: 'blob', content });
+    let oid = hashCache.get(content);
+    if (!oid) {
+      if (hashCache.size > 1024) hashCache.clear();
+      oid = hashObject({ type: 'blob', content });
+      hashCache.set(content, oid);
+    }
+    out[path] = oid;
   }
   return out;
 }

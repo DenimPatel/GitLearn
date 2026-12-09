@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Badge, Card, Empty } from '../primitives';
 import { CommitGraph } from '../Graph/CommitGraph';
 import { status } from '../../engine/status';
@@ -6,7 +7,7 @@ import type { World } from '../../engine/types';
 /** origin shown as what it is: a second repository, side by side with yours.
  *  The ahead/behind readout is the visible consequence of remote-tracking refs
  *  being a cached memory rather than a live view. */
-export function RemotePanel({ world, onFillCommand }: { world: World; onFillCommand?: (cmd: string) => void }) {
+function RemotePanelImpl({ world, onFillCommand }: { world: World; onFillCommand?: (cmd: string) => void }) {
   const { origin, local, hosting } = world;
   const url = local.remotes.origin?.url;
 
@@ -67,3 +68,5 @@ export function RemotePanel({ world, onFillCommand }: { world: World; onFillComm
     </Card>
   );
 }
+
+export const RemotePanel = memo(RemotePanelImpl);

@@ -40,6 +40,7 @@ const fileAt = (repo: Repository, oid: Oid, path: string): string | null => {
 const blame: CommandSpec = {
   name: 'blame', summary: 'Show which commit last touched each line of a file',
   syntax: 'git blame [-L <start>,<end>] <file>', flags: [{ long: 'line-porcelain', short: 'L', arg: 'required' }], concepts: ['code-archaeology', 'history', 'diff'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const path = args.positionals[0];
@@ -104,6 +105,7 @@ const describe: CommandSpec = {
     { long: 'abbrev', arg: 'required' },
   ],
   concepts: ['code-archaeology', 'tag', 'history'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const head = headOid(repo);
@@ -145,6 +147,7 @@ const shortlog: CommandSpec = {
     { long: 'numbered', short: 'n', arg: 'none' },
   ],
   concepts: ['code-archaeology', 'history'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
     const head = headOid(repo);
@@ -197,6 +200,7 @@ export function unreachableCommits(repo: Repository): Oid[] {
 const fsck: CommandSpec = {
   name: 'fsck', summary: 'Find objects no ref can reach',
   syntax: 'git fsck', flags: [], concepts: ['nothing-lost', 'object-database'],
+  readonly: true,
   handler: ({ world, out }) => {
     const repo = requireRepo(world);
     out.line('Checking object directories: 100% (256/256), done.');

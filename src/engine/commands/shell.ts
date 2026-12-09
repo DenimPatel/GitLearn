@@ -44,6 +44,7 @@ const echo: CommandSpec = {
 const cat: CommandSpec = {
   name: 'cat', namespace: 'shell', summary: 'Show a file’s contents',
   syntax: 'cat <file>', flags: [], concepts: ['working-directory'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     for (const p of args.positionals) {
       const content = world.local.worktree.files[norm(p)];
@@ -57,6 +58,7 @@ const ls: CommandSpec = {
   name: 'ls', namespace: 'shell', summary: 'List files in the working directory',
   syntax: 'ls [-a]', flags: [{ long: 'all', short: 'a', arg: 'none' }],
   concepts: ['working-directory'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const all = args.flags.all !== undefined;
     const files = Object.keys(world.local.worktree.files)
@@ -107,6 +109,7 @@ const mkdir: CommandSpec = {
 const pwd: CommandSpec = {
   name: 'pwd', namespace: 'shell', summary: 'Print the working directory',
   syntax: 'pwd', flags: [], concepts: ['working-directory'],
+  readonly: true,
   handler: ({ out }) => { out.line('/project'); },
 };
 
@@ -159,6 +162,7 @@ const mv: CommandSpec = {
 const less: CommandSpec = {
   name: 'less', namespace: 'shell', summary: 'Page through a file’s contents (shown all at once here)',
   syntax: 'less <file>', flags: [], concepts: ['working-directory'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const p = args.positionals[0];
     if (!p) throw E.shell('less: missing file operand');
@@ -177,6 +181,7 @@ const grep: CommandSpec = {
     { long: 'recursive', short: 'r', arg: 'none' },
   ],
   concepts: ['working-directory'],
+  readonly: true,
   handler: ({ world, args, out }) => {
     const [pattern, ...rawTargets] = args.positionals;
     if (!pattern || !rawTargets.length) throw E.shell('usage: grep [-inr] <pattern> <file>...');
