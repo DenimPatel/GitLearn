@@ -94,6 +94,126 @@ describe('lessons', () => {
   }
 });
 
+describe('IMP-207 step checks are false at step entry', () => {
+  /**
+   * Allowlist of steps whose check is already true in the step-start world
+   * (empty step history, no last command/result), so any first command in
+   * the step advances them without the taught action. Each entry was
+   * verified empirically by evaluating the check at entry over the replay
+   * progression (reports/impl-IMP-207.md). IMP-208 repairs the first six
+   * entries (teamwork rebase, undo clean, merge-no-ff prep, bisect tests)
+   * and empties them; the remaining genuine entries need a follow-up repair
+   * beyond IMP-208's current scope. boss-level/resume is a replay artifact
+   * (see its entry below), not a live defect or a repair target. A stale entry (step no longer entry-true, or
+   * unknown) fails this test, so repaired steps must be removed from here.
+   */
+  const ENTRY_TRUE_AT_ENTRY: Record<string, string> = {
+    // IMP-208 scope:
+    'the-push-you-have-to-force/rebase':
+      "check is onBranch('add-login') and feature-needs-rebase ends on add-login, so it is true before `git rebase main`",
+    'force-with-lease/rebase':
+      "same check and scenario as the-push-you-have-to-force/rebase: true before `git rebase main`",
+    'cleaning-untracked/status':
+      "check is hasUntracked('notes.txt') and untracked-mess starts with notes.txt untracked, so it is true before `git status`",
+    'merge-no-ff/prep':
+      "check is onBranch('main') and two-branches starts on main, so it is true before the switch/commit/switch-back sequence",
+    'finding-with-bisect/first-test':
+      "check is fileContains('app.txt', 'OK'); the start step's bisect checkout already landed on an OK midpoint before this step marks anything",
+    'finding-with-bisect/second-test':
+      "check is fileContains('app.txt', 'OK'); the checkout after the first mark already shows OK before this step tests and marks",
+    // Beyond IMP-208's current scope (follow-up repair needed):
+    'restore-staged/stage':
+      "check staged('app.js') only tests index presence; small-history's index already contains the tracked, clean app.js, so it is true before the edit/add",
+    'restore-staged/unstage':
+      "fileContains('app.js', '42') and not-clean are both already true after the stage step's edit+add, before unstaging",
+    'three-way-merge/files':
+      'feature.txt and docs.md both exist immediately after the merge and inspect steps, before `ls`; the check never requires ls to have run',
+    'rebase-onto/look':
+      "linearSince('topic') is true at entry (topic..HEAD is empty once HEAD is the topic tip), before `git log`",
+    'fixup-and-autosquash/patch':
+      "check staged('app.js') only tests index presence; fixup-history's index already contains the tracked, clean app.js",
+    'comparing-ranges/discard':
+      "fileContains('app.js', 'console.log(2)') remains true after the wip append, i.e. at entry, before `git restore` discards it",
+    // boss-level replay artifact (live-entry-false; canonical route tested below):
+    'boss-level/resume':
+      "replay-entry-true / live-entry-false because boss suggested=[] leaves the replay entry world at the scenario world (notes.md contains 'half-finished', stash=0), while live entry after publish has stash=1 and committed notes.md text without 'half-finished' (park stashed the edit)",
+  };
+
+  it('every step check is false at step entry, except the documented allowlist', () => {
+    const violations: string[] = [];
+    const allowlistedSeen = new Set<string>();
+    for (const lesson of LESSONS) {
+      let world: World = runScenario(lesson.scenario);
+      for (const step of lesson.steps) {
+        // Every lesson is evaluated, including boss-level: its suggested
+        // lists are [] (IMP-049), so its replay entry world stays at the
+        // scenario world — the same progression the replay test uses.
+        // boss-level/resume is allowlisted above for exactly that artifact;
+        // the canonical-route test below covers its live entry worlds.
+        // Entry ctx: the step-start world, empty step-scoped history, and
+        // no last command/result yet — the state before the learner runs
+        // anything in this step.
+        const ctx: CheckContext = {
+          lastCommand: '',
+          lastResult: null,
+          history: [],
+          worldAtStepStart: world,
+        };
+        let entryTrue = false;
+        try {
+          entryTrue = step.check(world, ctx);
+        } catch (e) {
+          violations.push(
+            `lesson "${lesson.id}" step "${step.id}" check threw at step entry: ${String(e)}`,
+          );
+        }
+        if (entryTrue) {
+          const key = `${lesson.id}/${step.id}`;
+          if (key in ENTRY_TRUE_AT_ENTRY) allowlistedSeen.add(key);
+          else {
+            violations.push(
+              `lesson "${lesson.id}" step "${step.id}" check is true at step entry: ${step.goal}`,
+            );
+          }
+        }
+        for (const cmd of step.suggested) {
+          world = execute(world, cmd).world;
+        }
+      }
+    }
+    for (const key of Object.keys(ENTRY_TRUE_AT_ENTRY)) {
+      if (!allowlistedSeen.has(key)) {
+        violations.push(
+          `stale allowlist entry "${key}" is no longer entry-true (or does not exist) — remove it: ${ENTRY_TRUE_AT_ENTRY[key]}`,
+        );
+      }
+    }
+    expect(
+      violations,
+      'step checks true at entry (or stale allowlist entries):\n' + violations.join('\n'),
+    ).toEqual([]);
+  });
+
+  it('boss-level steps are false at live entry under the canonical continuous route', () => {
+    // boss plays continuously in the live app, so its true step-start worlds
+    // come from this route (the intro's shape), not from suggested replay.
+    const boss = LESSONS.find((l) => l.id === 'boss-level')!;
+    const route: Record<string, string[]> = {
+      park: ['git stash push -m "park unfinished"'],
+      integrate: ['git pull', 'echo "colour = green" > config.txt', 'git add config.txt', 'git commit -m "Resolve red/green collision"'],
+      publish: ['git push origin main'],
+      resume: ['git stash pop'],
+    };
+    let world: World = runScenario(boss.scenario);
+    for (const step of boss.steps) {
+      const entryCtx: CheckContext = { lastCommand: '', lastResult: null, history: [], worldAtStepStart: world };
+      expect(step.check(world, entryCtx), `boss-level step "${step.id}" is true at live entry`).toBe(false);
+      for (const cmd of route[step.id] ?? []) world = execute(world, cmd).world;
+      expect(step.check(world, { ...entryCtx, worldAtStepStart: world }), `boss-level step "${step.id}" after canonical route`).toBe(true);
+    }
+  });
+});
+
 describe('IMP-212 content literals', () => {
   const lesson = (id: string) => {
     const found = LESSONS.find((l) => l.id === id);
