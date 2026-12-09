@@ -77,7 +77,7 @@ npm install
 npm run dev      # http://localhost:5173/GitLearn/
 npm test         # engine + curriculum tests
 npm run typecheck
-npm run check    # npm test && npm run build
+npm run check    # npm test && npm run build && npm run size
 npm run build    # type-check and build to dist/
 ```
 

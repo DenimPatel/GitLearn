@@ -8,7 +8,7 @@ verifying a change, and the conventions that keep the simulator honest.
 ```bash
 npm install          # Node >= 18 (see .nvmrc for the CI version)
 npm run dev          # http://localhost:5173/GitLearn/
-npm run check        # tests + typecheck + build + bundle-size budget
+npm run check        # npm test && npm run build && npm run size (build typechecks; size = bundle-size budget)
 ```
 
 ## Verifying a change

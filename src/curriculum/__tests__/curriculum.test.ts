@@ -128,6 +128,29 @@ describe('curriculum shape', () => {
     expect(steps).toBeGreaterThan(LESSONS.length * 2);
   });
 
+  it('locks index.html lesson/module counts to the curriculum (IMP-262)', async () => {
+    const { default: indexHtml } = await import('../../../index.html?raw');
+    const lessonCounts = [...indexHtml.matchAll(/(\d+) (?:interactive )?lessons\b/g)].map((m) =>
+      Number(m[1]),
+    );
+    expect(
+      lessonCounts.length,
+      'index.html should state the lesson count in both meta descriptions',
+    ).toBeGreaterThanOrEqual(2);
+    for (const n of lessonCounts) {
+      expect(n, `index.html says ${n} lessons but LESSONS.length is ${LESSONS.length}`).toBe(
+        LESSONS.length,
+      );
+    }
+    const moduleCounts = [...indexHtml.matchAll(/(\d+) modules\b/g)].map((m) => Number(m[1]));
+    expect(moduleCounts.length, 'index.html should state the module count').toBeGreaterThanOrEqual(1);
+    for (const n of moduleCounts) {
+      expect(n, `index.html says ${n} modules but MODULES.length is ${MODULES.length}`).toBe(
+        MODULES.length,
+      );
+    }
+  });
+
   it('covers every concept in the inventory with at least one lesson', () => {
     const covered = new Set(LESSONS.flatMap((l) => l.concepts));
     const uncovered = Object.keys(CONCEPTS_BY_ID).filter((id) => !covered.has(id));
