@@ -6,6 +6,12 @@ commit graph and the remote — all on screen at once.
 
 **Live: https://denimpatel.github.io/GitLearn/**
 
+## Screenshots
+
+| Desktop | Mobile |
+| --- | --- |
+| ![GitLearn on desktop: curriculum rail, three trees, history graph, terminal, and lesson panel](docs/img/main-desktop.png) | ![GitLearn on a phone: panels stack, lesson opens as a drawer](docs/img/main-mobile.png) |
+
 ## What it teaches
 
 87 lessons across 12 modules, sequenced by mental model rather than by command.

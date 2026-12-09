@@ -81,7 +81,7 @@ function Refs({ repo, onFillCommand }: { repo: Repository; onFillCommand?: (cmd:
       <input value={query} onChange={(e) => setQuery(e.target.value)}
         placeholder="Filter refs…" aria-label="Filter refs"
         className="w-full rounded-md border border-border bg-surface-raised px-2 py-1 font-mono text-[11px] text-fg placeholder:text-fg-subtle" />
-      {!groups.length && <Empty>No refs match “{query}”.</Empty>}
+      {!groups.length && <Empty>{query ? <>No refs match “{query}”.</> : 'No refs yet — make a commit.'}</Empty>}
       {groups.map((g) => (
         <div key={g.label}>
           <p className="mb-0.5 text-[9.5px] uppercase tracking-wider text-fg-subtle">{g.label}</p>

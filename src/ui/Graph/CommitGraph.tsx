@@ -140,6 +140,13 @@ function CommitGraphImpl({ repo, dim = false, showHead = true, emptyLabel = 'No 
           const next = idx + (e.key === 'ArrowDown' ? 1 : -1);
           rows[Math.min(rows.length - 1, Math.max(0, next))]?.focus();
         }}>
+      <p className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface px-3 py-1.5 text-[10.5px] text-fg-subtle" aria-label="Graph legend">
+        <span><span aria-hidden className="mr-1 inline-block h-2 w-2 rounded-full bg-accent" />HEAD / current</span>
+        <span><span aria-hidden className="mr-1 inline-block h-2 w-2 rounded-full bg-[#79b8ff]" />branch</span>
+        <span><span aria-hidden className="mr-1 inline-block h-2 w-2 rounded-full bg-warning" />tag</span>
+        <span><span aria-hidden className="mr-1 inline-block h-2 w-2 rounded-full bg-success" />remote</span>
+        <span className="ml-auto">↑/↓ + Enter to inspect</span>
+      </p>
       <div className="relative" style={{ height, minWidth: '100%' }}>
         <svg className="pointer-events-none absolute left-0 top-0" width={width} height={height} aria-hidden>
           {edges.map((e, i) => (

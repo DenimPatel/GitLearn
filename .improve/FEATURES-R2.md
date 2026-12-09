@@ -107,4 +107,4 @@ Baseline: ce45d02, 249 tests. Status flips to DONE as each lands; verification =
 - IMP-159 .nvmrc. — DONE
 - IMP-160 CONTRIBUTING.md (setup, lesson authoring, checks, commit style). — DONE
 - IMP-161 CHANGELOG.md (round 1+2 Unreleased). — DONE
-- IMP-162 README screenshots section (docs/img from verified captures) + feature list sync.
+- IMP-162 README screenshots section (docs/img from verified captures) + feature list sync. — DONE
