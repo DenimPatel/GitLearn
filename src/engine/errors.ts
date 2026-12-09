@@ -221,6 +221,9 @@ export const E = {
       'remote-head-delete',
     ),
 
+  // IMP-173: `fetch --all <repo>` — real git exits 128.
+  fetchAllArg: () => e('fetch-all-arg', ['fatal: fetch --all does not take a repository argument']),
+
   // IMP-171: `fetch origin main:main` while main is checked out — real git exits 128.
   fetchIntoCurrent: (dstRef: string) =>
     new GitError(

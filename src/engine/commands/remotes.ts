@@ -125,7 +125,11 @@ const remote: CommandSpec = {
       delete repo.remotes[oldName];
       for (const [refName, ref] of Object.entries(repo.refs)) {
         if (refName.startsWith(`refs/remotes/${oldName}/`)) {
-          repo.refs[`refs/remotes/${newName}/${refName.slice(`refs/remotes/${oldName}/`.length)}`] = ref;
+          // IMP-173: a symref like origin/HEAD must be retargeted, not copied stale.
+          const moved = ref.kind === 'symbolic' && ref.target.startsWith(`refs/remotes/${oldName}/`)
+            ? { kind: 'symbolic' as const, target: `refs/remotes/${newName}/${ref.target.slice(`refs/remotes/${oldName}/`.length)}` }
+            : ref;
+          repo.refs[`refs/remotes/${newName}/${refName.slice(`refs/remotes/${oldName}/`.length)}`] = moved;
           delete repo.refs[refName];
         }
       }
@@ -183,7 +187,9 @@ const clone: CommandSpec = {
     for (const [name, ref] of Object.entries(origin.refs)) {
       if (!name.startsWith(headsPrefix) || ref.kind !== 'direct') continue;
       transferObjects(origin, local, ref.target);
-      local.refs[remoteRef('origin', shortenRef(name))] = { kind: 'direct', target: ref.target };
+      // IMP-173: bare clones mirror every head as refs/heads/* (real git);
+      // normal clones mirror them under refs/remotes/origin/*.
+      local.refs[bare ? name : remoteRef('origin', shortenRef(name))] = { kind: 'direct', target: ref.target };
     }
 
     // IMP-032: tags come with the clone, like every other ref.
@@ -195,6 +201,13 @@ const clone: CommandSpec = {
     }
 
     const originHead = resolveSymbolic(origin, HEAD);
+    // IMP-173: refs/remotes/origin/HEAD symref to the remote's default
+    // tracking branch — even when --branch picks another branch or a tag
+    // (real git); bare clones have no remotes namespace at all.
+    if (!bare && originHead.startsWith(headsPrefix)
+      && local.refs[remoteRef('origin', shortenRef(originHead))]) {
+      local.refs[remoteRef('origin', 'HEAD')] = { kind: 'symbolic', target: remoteRef('origin', shortenRef(originHead)) };
+    }
     const defaultBranch = branchFlag ?? (originHead.startsWith(headsPrefix) ? shortenRef(originHead) : 'main');
     const tip = resolveRefToOid(origin, branchRef(defaultBranch));
     // IMP-171: `clone --branch <missing>` is fatal in real git (exit 128, no
@@ -236,32 +249,60 @@ const fetch: CommandSpec = {
   flags: [
     { long: 'all', arg: 'none' }, { long: 'prune', arg: 'none' },
     { long: 'tags', short: 't', arg: 'none' }, { long: 'force', short: 'f', arg: 'none' },
+    { long: 'no-tags', arg: 'none' },
   ],
   concepts: ['fetch', 'fetch-vs-pull', 'remote-tracking-ref'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
-    const remoteName = args.positionals.find((x) => repo.remotes[x]) ?? 'origin';
-    if (!repo.remotes[remoteName]) throw E.noRemote(remoteName);
+    // IMP-173: --all fetches every configured remote — in the single-origin
+    // model that is origin (other names have no backing repo here); real git
+    // refuses a repository argument alongside --all, and exits 0 quietly
+    // when no remotes are configured at all.
+    const fetchAll = args.flags.all !== undefined;
+    if (fetchAll && args.positionals.length) throw E.fetchAllArg();
+    let remoteName = 'origin';
+    if (fetchAll) {
+      if (!Object.keys(repo.remotes).length) return;
+      if (!repo.remotes.origin) throw E.noRemote('origin');
+      out.line('Fetching origin');
+    } else {
+      // The first argument is a remote name (real git: `git fetch main`
+      // looks up remote "main"), unless it is a bare refspec/URL ('main:mine',
+      // 'https://…'), which defaults to origin. Unknown names are fatal.
+      const first = args.positionals[0];
+      if (first && !first.includes(':')) {
+        if (!repo.remotes[first]) throw E.noRemote(first);
+        remoteName = first;
+      }
+    }
     const origin = requireOrigin(world);
     const url = repo.remotes[remoteName].url;
     const updated: string[] = [];
     const refspec = args.positionals.find((x) => x.includes(':'));
     const prune = args.flags.prune !== undefined;
+    const fetchedTips: Oid[] = []; // IMP-173: peeled src tips, for tag following
 
     // IMP-290: fetchBranch works in full refs (short = refs/heads/<name>);
     // tracking refs derive only from a refs/heads/ source, never raw input.
     const fetchBranch = (srcRef: string, dstRef: string | null, forcePlus = false) => {
       const remoteTip = resolveRefToOid(origin, srcRef);
       if (!remoteTip) return;
+      const tipObj = origin.objects[remoteTip];
+      fetchedTips.push(tipObj?.type === 'tag' ? tipObj.object : remoteTip);
       const trackRef = srcRef === HEAD ? resolveSymbolic(origin, HEAD) : srcRef;
       if (trackRef.startsWith(headsPrefix)) {
         const trackBranch = trackRef.slice(headsPrefix.length);
-        const tracking = remoteRef(remoteName, trackBranch);
-        const before = resolveRefToOid(repo, tracking);
+        // IMP-173: a bare repo's fetch refspec maps heads onto heads
+        // (refs/remotes/* tracking refs exist only in a non-bare clone).
+        const tracking = repo.bare ? trackRef : remoteRef(remoteName, trackBranch);
+        // IMP-173: an explicit dst that IS the tracking ref must go through
+        // the dst fast-forward/force check below — pre-updating it here
+        // would mask a non-fast-forward, so only `+src:<tracking>` forces.
+        const before = dstRef === tracking ? remoteTip : resolveRefToOid(repo, tracking);
         if (before !== remoteTip) {
           transferObjects(origin, repo, remoteTip);
           repo.refs[tracking] = { kind: 'direct', target: remoteTip };
-          updated.push(`   ${before ? short(before) : '*'}..${short(remoteTip)}  ${trackBranch} -> ${remoteName}/${trackBranch}`);
+          updated.push(`   ${before ? short(before) : '*'}..${short(remoteTip)}  ${trackBranch} -> ${shortenRef(tracking)}`);
           out.event({ type: 'ref-moved', ref: tracking, from: before, to: remoteTip });
         }
       }
@@ -276,6 +317,9 @@ const fetch: CommandSpec = {
         }
         const current = resolveRefToOid(repo, dstRef);
         if (current !== remoteTip) {
+          // Transfer first so the FF check can walk the new tip locally
+          // (a refused fetch discards the draft atomically, so this is safe).
+          transferAnyObject(origin, repo, remoteTip);
           if (current && !isAncestor(repo, current, remoteTip)
             && args.flags.force === undefined && !forcePlus) {
             throw E.shell(`fatal: refusing to fetch into '${shortenRef(dstRef)}' would clobber local commits (not a fast-forward). Use a different destination or -f.`);
@@ -283,9 +327,8 @@ const fetch: CommandSpec = {
           if (dstBranch !== null && origin.objects[remoteTip]?.type === 'tag') {
             throw E.shell(`error: cannot update ref '${dstRef}': trying to write non-commit object ${short(remoteTip)} to branch '${dstRef}'`);
           }
-          transferAnyObject(origin, repo, remoteTip);
           updateRef(repo, dstRef, remoteTip, 'fetch refspec');
-          if (repo.refs[HEAD]?.kind === 'symbolic' && repo.refs[HEAD].kind === 'symbolic' && (repo.refs[HEAD] as { target: string }).target === dstRef) {
+          if (!repo.bare && repo.refs[HEAD]?.kind === 'symbolic' && (repo.refs[HEAD] as { target: string }).target === dstRef) {
             checkoutTree(repo, current, remoteTip, { force: true });
           }
           updated.push(`   ${current ? short(current) : '*'}..${short(remoteTip)}  ${shortenRef(srcRef)} -> ${shortenRef(dstRef)}`);
@@ -327,6 +370,8 @@ const fetch: CommandSpec = {
         for (const existing of Object.keys(repo.refs)) {
           if (!existing.startsWith(prefix)) continue;
           const branch = existing.slice(prefix.length);
+          // IMP-173: origin/HEAD symref is not a stale branch pointer.
+          if (branch === 'HEAD' && repo.refs[existing].kind === 'symbolic') continue;
           if (!resolveRefToOid(origin, branchRef(branch))) {
             delete repo.refs[existing];
             updated.push(` - [pruned] ${remoteName}/${branch}`);
@@ -335,13 +380,28 @@ const fetch: CommandSpec = {
       }
     }
 
-    // Tags pointing into fetched history come along (annotated objects included).
-    for (const [name, ref] of Object.entries(origin.refs)) {
-      if (!name.startsWith('refs/tags/') || ref.kind !== 'direct') continue;
-      if (repo.refs[name]) continue;
-      transferAnyObject(origin, repo, ref.target);
-      repo.refs[name] = { kind: 'direct', target: ref.target };
-      updated.push(` * [new tag] ${shortenRef(name)}`);
+    // IMP-173 tag transfer: by default only tags pointing into the history
+    // fetched above follow; --tags fetches every tag (refusing to clobber a
+    // moved local one); --no-tags transfers none (an explicit tag refspec
+    // above still fetches its tag, as in real git).
+    if (args.flags['no-tags'] === undefined) {
+      const allTags = args.flags.tags !== undefined;
+      const reachable = allTags ? null : new Set(walkHistory(origin, fetchedTips));
+      for (const [name, ref] of Object.entries(origin.refs)) {
+        if (!name.startsWith('refs/tags/') || ref.kind !== 'direct') continue;
+        const tagObj = origin.objects[ref.target];
+        const target = tagObj?.type === 'tag' ? tagObj.object : ref.target;
+        if (reachable && !reachable.has(target)) continue;
+        if (repo.refs[name]) {
+          if (allTags && resolveRefToOid(repo, name) !== ref.target) {
+            throw E.shell(` ! [rejected]        ${shortenRef(name)} -> ${shortenRef(name)} (would clobber existing tag)`);
+          }
+          continue;
+        }
+        transferAnyObject(origin, repo, ref.target);
+        repo.refs[name] = { kind: 'direct', target: ref.target };
+        updated.push(` * [new tag] ${shortenRef(name)}`);
+      }
     }
 
     if (updated.length) {

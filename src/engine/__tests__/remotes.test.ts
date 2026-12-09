@@ -353,3 +353,190 @@ describe('IMP-290 full-ref push/fetch destinations', () => {
     r = exec(r.world, 'git push origin :refs/tags/v1'); clean(r); expect(r.world.origin!.refs['refs/tags/v1']).toBeUndefined();
   });
 });
+
+describe('IMP-173 clone/fetch ref handling', () => {
+  const fresh = (w: World): World => ({ local: { ...w.local }, origin: w.origin, hosting: w.hosting, history: w.history });
+  const withFeature = (w: World): World => run([
+    'git switch -c feature', 'echo "feature" > feature.txt', 'git add .', 'git commit -m "add feature"',
+    'git push -u origin feature', 'git switch main',
+  ], w);
+
+  it('fetch --all fetches the configured origin; a repository argument refuses (128)', () => {
+    const w = run(['teammate push main NOTES.md "notes" "teammate main"', 'teammate push feature FEAT2.md "feat2" "teammate feature"'], withFeature(published()));
+    const r = exec(w, 'git fetch --all');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.join('\n')).toContain('Fetching origin');
+    for (const b of ['main', 'feature']) {
+      expect(resolveRefToOid(r.world.local, `refs/remotes/origin/${b}`)).toBe(resolveRefToOid(w.origin!, `refs/heads/${b}`));
+    }
+    expect(headOid(r.world.local)).toBe(headOid(w.local));
+    const bad = exec(w, 'git fetch --all nope');
+    expect(bad.exitCode).toBe(128);
+    expect(bad.stderr.join('\n')).toContain('fetch --all does not take a repository argument');
+    expect(bad.world).toBe(w);
+  });
+
+  it('fetch --all with no remotes configured is a silent no-op', () => {
+    const w = run(['git init', 'echo x > a.txt', 'git add .', 'git commit -m "c"']);
+    const r = exec(w, 'git fetch --all');
+    expect(r.exitCode).toBe(0);
+  });
+
+  it('fetch with an unknown remote name errors 128 instead of silently fetching origin', () => {
+    const w = published();
+    for (const cmd of ['git fetch nope', 'git fetch nope main', 'git fetch main']) {
+      const r = exec(w, cmd);
+      expect(r.exitCode, cmd).toBe(128);
+      expect(r.stderr.join('\n'), cmd).toContain('does not appear to be a git repository');
+      expect(r.world, cmd).toBe(w);
+    }
+  });
+
+  it('fetch --no-tags transfers no tags; default follows fetched tags; explicit tag refspec still works', () => {
+    const w = run(['git tag v1', 'git push origin v1', 'git tag -d v1', 'teammate push main NOTES.md "notes" "teammate commit"'], published());
+    const noTags = exec(w, 'git fetch --no-tags');
+    expect(noTags.exitCode).toBe(0);
+    expect(resolveRefToOid(noTags.world.local, 'refs/remotes/origin/main')).toBe(resolveRefToOid(w.origin!, 'refs/heads/main'));
+    expect(noTags.world.local.refs['refs/tags/v1']).toBeUndefined();
+    const followed = exec(w, 'git fetch');
+    expect(followed.exitCode).toBe(0);
+    expect(followed.world.local.refs['refs/tags/v1']).toBeDefined();
+    const explicit = exec(w, 'git fetch --no-tags origin refs/tags/v1:refs/tags/v1');
+    expect(explicit.exitCode).toBe(0);
+    expect(explicit.world.local.refs['refs/tags/v1']).toBeDefined();
+  });
+
+  it('fetch --tags brings tags outside fetched history; default fetch does not', () => {
+    const w = run([
+      'git switch -c tmpd', 'echo "dang" > dang.txt', 'git add .', 'git commit -m "dangling work"', 'git tag vdangle',
+      'git push -u origin tmpd', 'git push origin vdangle', 'git push -d origin tmpd', 'git switch main', 'git tag -d vdangle',
+    ], published());
+    expect(w.origin!.refs['refs/tags/vdangle']).toBeDefined();
+    expect(w.origin!.refs['refs/heads/tmpd']).toBeUndefined();
+    const dflt = exec(w, 'git fetch');
+    expect(dflt.exitCode).toBe(0);
+    expect(dflt.world.local.refs['refs/tags/vdangle']).toBeUndefined();
+    const all = exec(dflt.world, 'git fetch --tags');
+    expect(all.exitCode).toBe(0);
+    expect(all.world.local.refs['refs/tags/vdangle']).toBeDefined();
+  });
+
+  it('fetch --tags refuses to clobber a moved local tag', () => {
+    const w = run([
+      'git tag v1', 'git push origin v1', 'teammate push main NOTES.md "notes" "teammate commit"',
+      'git fetch', 'git push origin refs/remotes/origin/main:refs/tags/v1',
+    ], published());
+    const r = exec(w, 'git fetch --tags');
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.join('\n')).toContain('would clobber existing tag');
+    expect(r.world).toBe(w);
+    expect(resolveRefToOid(r.world.local, 'refs/tags/v1')).toBe(headOid(w.local));
+  });
+
+  it('fetch +src:dst force-updates a diverged local branch; without + refuses; + never overrides checked-out (IMP-171)', () => {
+    const w = run([
+      'git branch mine', 'git switch mine', 'echo "my work" > mine.txt', 'git add .', 'git commit -m "mine work"',
+      'git switch main', 'teammate push main NOTES.md "notes" "teammate commit"',
+    ], published());
+    const refused = exec(w, 'git fetch origin main:mine');
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr.join('\n')).toContain('would clobber');
+    expect(refused.world).toBe(w);
+    const forced = exec(w, 'git fetch origin +main:mine');
+    expect(forced.exitCode).toBe(0);
+    expect(resolveRefToOid(forced.world.local, 'refs/heads/mine')).toBe(resolveRefToOid(w.origin!, 'refs/heads/main'));
+    expect(headOid(forced.world.local)).toBe(headOid(w.local));
+    expect(forced.world.local.worktree.files['NOTES.md']).toBeUndefined();
+    const checkedOut = exec(w, 'git fetch origin +main:main');
+    expect(checkedOut.exitCode).toBe(128);
+    expect(checkedOut.stderr.join('\n')).toContain('refusing to fetch into branch');
+    expect(checkedOut.world).toBe(w);
+  });
+
+  it('fetch +src:<tracking ref> force-updates a rewritten tracking ref; without + refuses', () => {
+    const base = run(['echo "rewritten" > README.md', 'git commit --amend -m "rewritten root"', 'git push -f origin main:feature'], published());
+    const w = JSON.parse(JSON.stringify(base)) as World; // execute() freezes worlds; seed a clone
+    const rewritten = headOid(w.local)!;
+    const trackingBefore = resolveRefToOid(w.local, 'refs/remotes/origin/main');
+    // Rewrite origin's main to the amended root (not a descendant of tracking).
+    w.origin!.refs['refs/heads/main'] = { kind: 'direct', target: rewritten };
+    const refused = exec(w, 'git fetch origin main:refs/remotes/origin/main');
+    expect(refused.exitCode).toBe(1);
+    expect(refused.world).toBe(w);
+    expect(resolveRefToOid(refused.world.local, 'refs/remotes/origin/main')).toBe(trackingBefore);
+    const forced = exec(w, 'git fetch origin +main:refs/remotes/origin/main');
+    expect(forced.exitCode).toBe(0);
+    expect(resolveRefToOid(forced.world.local, 'refs/remotes/origin/main')).toBe(rewritten);
+  });
+
+  it('clone creates refs/remotes/origin/HEAD to the remote default branch', () => {
+    const w = published();
+    const r = exec(fresh(w), 'git clone https://github.com/you/project.git');
+    expect(r.exitCode).toBe(0);
+    expect(r.world.local.refs['refs/remotes/origin/HEAD']).toEqual({ kind: 'symbolic', target: 'refs/remotes/origin/main' });
+    expect(resolveRefToOid(r.world.local, 'refs/remotes/origin/HEAD')).toBe(resolveRefToOid(w.origin!, 'refs/heads/main'));
+  });
+
+  it('clone --branch <other> still points origin/HEAD at the remote default', () => {
+    const w = withFeature(published());
+    const r = exec(fresh(w), 'git clone --branch feature https://github.com/you/project.git');
+    expect(r.exitCode).toBe(0);
+    expect(r.world.local.refs['HEAD']).toEqual({ kind: 'symbolic', target: 'refs/heads/feature' });
+    expect(r.world.local.refs['refs/remotes/origin/HEAD']).toEqual({ kind: 'symbolic', target: 'refs/remotes/origin/main' });
+  });
+
+  it('fetch --prune keeps origin/HEAD while dropping stale tracking refs', () => {
+    const w = withFeature(published());
+    const clonedBase = exec(fresh(w), 'git clone https://github.com/you/project.git').world;
+    const cloned = JSON.parse(JSON.stringify(clonedBase)) as World; // frozen by execute(); seed a clone
+    delete cloned.origin!.refs['refs/heads/feature'];
+    const r = exec(cloned, 'git fetch --prune');
+    expect(r.exitCode).toBe(0);
+    expect(r.world.local.refs['refs/remotes/origin/feature']).toBeUndefined();
+    expect(r.world.local.refs['refs/remotes/origin/HEAD']).toEqual({ kind: 'symbolic', target: 'refs/remotes/origin/main' });
+  });
+
+  it('bare clone contains every head as refs/heads/*, with no remotes namespace', () => {
+    const w = run([
+      'git switch -c dev', 'echo "dev" > dev.txt', 'git add .', 'git commit -m "add dev"', 'git push -u origin dev', 'git switch main',
+    ], withFeature(published()));
+    const r = exec(fresh(w), 'git clone --bare https://github.com/you/project.git');
+    expect(r.exitCode).toBe(0);
+    for (const b of ['main', 'feature', 'dev']) {
+      expect(r.world.local.refs[`refs/heads/${b}`]).toEqual({ kind: 'direct', target: resolveRefToOid(w.origin!, `refs/heads/${b}`) });
+    }
+    expect(r.world.local.refs['refs/remotes/origin/main']).toBeUndefined();
+    expect(r.world.local.refs['refs/remotes/origin/HEAD']).toBeUndefined();
+    expect(r.world.local.refs['HEAD']).toEqual({ kind: 'symbolic', target: 'refs/heads/main' });
+    expect(Object.keys(r.world.local.worktree.files)).toEqual([]);
+  });
+
+  it('bare clone --branch <other> keeps every head and HEAD follows the choice', () => {
+    const w = withFeature(published());
+    const r = exec(fresh(w), 'git clone --bare --branch feature https://github.com/you/project.git');
+    expect(r.exitCode).toBe(0);
+    expect(r.world.local.refs['HEAD']).toEqual({ kind: 'symbolic', target: 'refs/heads/feature' });
+    expect(r.world.local.refs['refs/heads/main']).toBeDefined();
+    expect(r.world.local.refs['refs/heads/feature']).toBeDefined();
+    expect(r.world.local.refs['refs/remotes/origin/feature']).toBeUndefined();
+  });
+
+  it('fetch in a bare clone moves heads directly (FF without +, forced with +)', () => {
+    const base = exec(fresh(published()), 'git clone --bare https://github.com/you/project.git').world;
+    const w = run(['teammate push main NOTES.md "notes" "teammate commit"'], base);
+    const ff = exec(w, 'git fetch origin main:main');
+    expect(ff.exitCode).toBe(0);
+    expect(resolveRefToOid(ff.world.local, 'refs/heads/main')).toBe(resolveRefToOid(w.origin!, 'refs/heads/main'));
+    expect(ff.world.local.refs['refs/remotes/origin/main']).toBeUndefined();
+    expect(ff.world.local.worktree.files).toEqual({});
+    const w2 = JSON.parse(JSON.stringify(ff.world)) as World; // frozen world; seed a clone
+    w2.origin!.refs['refs/heads/main'] = { kind: 'direct', target: headOid(base.local)! }; // rollback = non-FF
+    const refused = exec(w2, 'git fetch origin main:main');
+    expect(refused.exitCode).toBe(1);
+    expect(refused.world).toBe(w2);
+    const forced = exec(w2, 'git fetch origin +main:main');
+    expect(forced.exitCode).toBe(0);
+    expect(resolveRefToOid(forced.world.local, 'refs/heads/main')).toBe(headOid(base.local));
+    expect(forced.world.local.worktree.files).toEqual({});
+  });
+});
