@@ -4,6 +4,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 import { Prediction } from '../Lesson/Prediction';
+import { LessonPanel } from '../Lesson/LessonPanel';
 import { Markdown } from '../Lesson/Markdown';
 import { ThreeTrees } from '../Panels/ThreeTrees';
 import { Welcome } from '../Welcome/Welcome';
@@ -189,6 +190,121 @@ describe('App Welcome Continue flow (IMP-226)', () => {
     expect(container.textContent).toContain('GitLearn — learn Git by doing');
     const headings = [...container.querySelectorAll('h2')].map((h) => h.textContent);
     expect(headings).toContain(target.title);
+    unmount();
+  });
+});
+
+/** IMP-233: Previous-lesson navigation in LessonPanel. Mirrors Next: a real
+ *  <button> (keyboard/ARIA consistent), labelled with the previous lesson
+ *  title, disabled at the very first lesson only — previous is lesson-level
+ *  (LESSONS[index-1]), so the first lesson of a module still has one. */
+function findPreviousButton(container: HTMLDivElement): HTMLButtonElement | undefined {
+  return [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+    (b) => /previous/i.test(b.textContent ?? '')
+      || /previous/i.test(b.getAttribute('aria-label') ?? '')
+      || /previous/i.test(b.title ?? ''),
+  );
+}
+
+function mountLessonPanel(over: {
+  lessonIndex: number;
+  onPrevious?: () => void;
+}) {
+  const lesson = LESSONS[over.lessonIndex];
+  const previous = LESSONS[over.lessonIndex - 1] ?? null;
+  const onPrevious = over.onPrevious ?? vi.fn();
+  return mount(
+    <LessonPanel
+      lesson={lesson}
+      stepIndex={0}
+      completedSteps={[]}
+      lessonComplete={false}
+      hintLevel={0}
+      lessonNumber={over.lessonIndex + 1}
+      lessonTotal={LESSONS.length}
+      onShowHint={() => {}}
+      onFillCommand={() => {}}
+      onResetStep={() => {}}
+      onResetLesson={() => {}}
+      onPrevious={onPrevious}
+      hasPrevious={!!previous}
+      previousTitle={previous?.title ?? null}
+      onNext={() => {}}
+      hasNext={over.lessonIndex < LESSONS.length - 1}
+      onPrediction={() => {}}
+    />,
+  );
+}
+
+describe('LessonPanel Previous lesson (IMP-233)', () => {
+  it('first lesson: Previous is present but disabled and does not navigate', () => {
+    const onPrevious = vi.fn();
+    const { container, unmount } = mountLessonPanel({ lessonIndex: 0, onPrevious });
+    const btn = findPreviousButton(container);
+    expect(btn).toBeDefined();
+    expect(btn?.disabled).toBe(true);
+    act(() => { btn?.click(); });
+    expect(onPrevious).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('mid-course: Previous is labelled with the previous lesson title and click navigates', () => {
+    const onPrevious = vi.fn();
+    const { container, unmount } = mountLessonPanel({ lessonIndex: 2, onPrevious });
+    const btn = findPreviousButton(container);
+    expect(btn).toBeDefined();
+    expect(btn?.disabled).toBe(false);
+    expect(btn?.textContent).toContain(LESSONS[1].title);
+    expect(btn?.getAttribute('aria-label') ?? '').toContain(LESSONS[1].title);
+    act(() => { btn?.click(); });
+    expect(onPrevious).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it('first lesson of a module still has a Previous (lesson-level, not module-scoped)', () => {
+    // LESSONS[3] opens the snapshots module; its previous is LESSONS[2].
+    const onPrevious = vi.fn();
+    const { container, unmount } = mountLessonPanel({ lessonIndex: 3, onPrevious });
+    const btn = findPreviousButton(container);
+    expect(btn).toBeDefined();
+    expect(btn?.disabled).toBe(false);
+    expect(btn?.textContent).toContain(LESSONS[2].title);
+    act(() => { btn?.click(); });
+    expect(onPrevious).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+});
+
+describe('App Previous lesson wiring (IMP-233)', () => {
+  afterEach(async () => {
+    // Same debounce drain as the Welcome flow above (IMP-226).
+    await new Promise((r) => setTimeout(r, 350));
+    localStorage.clear();
+  });
+
+  it('clicking Previous in App loads the previous lesson fresh, down to the disabled first lesson', async () => {
+    localStorage.clear();
+    seedProgress({ seenIntro: true, currentLessonId: LESSONS[2].id });
+    const { container, unmount } = mount(<App />);
+    const headings = () => [...container.querySelectorAll('h2')].map((h) => h.textContent);
+    expect(headings()).toContain(LESSONS[2].title);
+
+    const prev1 = findPreviousButton(container);
+    expect(prev1).toBeDefined();
+    expect(prev1?.disabled).toBe(false);
+    expect(prev1?.textContent).toContain(LESSONS[1].title);
+    act(() => { prev1?.click(); });
+    expect(headings()).toContain(LESSONS[1].title);
+
+    const prev0 = findPreviousButton(container);
+    expect(prev0?.disabled).toBe(false);
+    expect(prev0?.textContent).toContain(LESSONS[0].title);
+    act(() => { prev0?.click(); });
+    expect(headings()).toContain(LESSONS[0].title);
+
+    const prevFirst = findPreviousButton(container);
+    expect(prevFirst).toBeDefined();
+    expect(prevFirst?.disabled).toBe(true);
     unmount();
   });
 });

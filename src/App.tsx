@@ -159,6 +159,9 @@ export default function App() {
       onResetLesson={lesson.resetLesson}
       onNext={() => lesson.next && goToLesson(lesson.next.id)}
       hasNext={!!lesson.next}
+      onPrevious={() => lesson.previous && goToLesson(lesson.previous.id)}
+      hasPrevious={!!lesson.previous}
+      previousTitle={lesson.previous?.title ?? null}
       onPrediction={lesson.recordPrediction}
       predictedChoice={lesson.progress.predictionsChosen?.[lesson.lesson.id]}
       world={engine.world}

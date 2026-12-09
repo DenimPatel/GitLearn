@@ -21,6 +21,9 @@ interface Props {
   onResetLesson: () => void;
   onNext: () => void;
   hasNext: boolean;
+  onPrevious: () => void;
+  hasPrevious: boolean;
+  previousTitle?: string | null;
   onPrediction: (choice: number, correct: boolean) => void;
   predictedChoice?: number;
   world?: World;
@@ -30,7 +33,8 @@ function LessonPanelImpl(props: Props) {
   const {
     lesson, stepIndex, completedSteps, lessonComplete, hintLevel,
     lessonNumber, lessonTotal, onShowHint, onFillCommand, onResetStep,
-    onResetLesson, onNext, hasNext, onPrediction, predictedChoice, world,
+    onResetLesson, onNext, hasNext, onPrevious, hasPrevious, previousTitle,
+    onPrediction, predictedChoice, world,
   } = props;
 
   const current = lesson.steps[stepIndex];
@@ -183,6 +187,16 @@ function LessonPanelImpl(props: Props) {
         <span className="basis-full text-[11px] text-fg-subtle sm:basis-auto">
           {confirmingReset ? 'This rebuilds the lesson world. Your saved progress ticks stay saved.' : ''}
         </span>
+        <Button size="sm" variant="ghost" onClick={onPrevious}
+          disabled={!hasPrevious}
+          aria-label={hasPrevious && previousTitle ? `Previous lesson: ${previousTitle}` : 'Previous lesson'}
+          title={hasPrevious
+            ? `Go to the previous lesson${previousTitle ? `: ${previousTitle}` : ''}`
+            : 'This is the first lesson'}>
+          {hasPrevious && previousTitle
+            ? <span className="max-w-[13rem] truncate">← Previous: {previousTitle}</span>
+            : '← Previous lesson'}
+        </Button>
         <Button size="sm" variant={lessonComplete ? 'primary' : 'ghost'} onClick={onNext}
           disabled={!hasNext} className="ml-auto"
           title={hasNext ? 'Go to the next lesson' : 'This is the last lesson'}>
