@@ -39,6 +39,28 @@ describe('init and the three trees', () => {
     expect(r.stderr.join('\n')).toContain('nothing to commit, working tree clean');
   });
 
+  it('refuses an empty root commit on an unborn branch without --allow-empty', () => {
+    const w = run(['git init']);
+    const r = exec(w, 'git commit -m "empty root"');
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.join('\n')).toContain('No commits yet');
+    expect(r.stderr.join('\n')).toContain('nothing to commit');
+    expect(headOid(r.world.local)).toBeNull();
+  });
+
+  it('allows an empty root commit with --allow-empty, then refuses the next empty', () => {
+    const w = run(['git init']);
+    const r = exec(w, 'git commit --allow-empty -m "empty root"');
+    expect(r.exitCode).toBe(0);
+    expect(headOid(r.world.local)).not.toBeNull();
+    expect(r.stdout.join('\n')).toContain('(root-commit)');
+
+    const again = exec(r.world, 'git commit -m "nothing"');
+    expect(again.exitCode).toBe(1);
+    expect(again.stderr.join('\n')).toContain('nothing to commit, working tree clean');
+    expect(exec(r.world, 'git commit --allow-empty -m "second empty"').exitCode).toBe(0);
+  });
+
   it('does not copy the commit back over the working tree', () => {
     // The old engine did this, which hid the point of the index entirely.
     let w = oneCommit();

@@ -268,7 +268,13 @@ const commit: CommandSpec = {
 
     const tree = writeTreeFromIndex(repo);
     const parentTree = parents[0] ? readCommit(repo, parents[0]).tree : null;
-    if (tree === parentTree && args.flags['allow-empty'] === undefined && !merging && !amend) {
+    // IMP-169: on an unborn branch there is no parent tree to compare against,
+    // so an empty index is an empty root commit — refused without
+    // --allow-empty just like any later empty commit.
+    const isEmpty = parentTree === null
+      ? Object.keys(indexFlat(repo.index)).length === 0
+      : tree === parentTree;
+    if (isEmpty && args.flags['allow-empty'] === undefined && !merging && !amend) {
       throw E.nothingToCommit(headLabel(repo), !head);
     }
 
