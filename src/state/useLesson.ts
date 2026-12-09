@@ -116,12 +116,33 @@ export function useLesson(
     });
   }, [lesson]);
 
+  // Step-scoped rewind only: world back to this step's start plus session
+  // history cleared. It deliberately does NOT clear progress — step ticks,
+  // hints, or this lesson's prediction. The prediction is lesson-scoped
+  // (IMP-242); only a full lesson replay (resetLesson) unlocks it.
   const resetStep = useCallback(() => {
     resetWorld(stepStartWorld.current);
     historyRef.current = [];
   }, [resetWorld]);
 
-  const resetLesson = useCallback(() => enterLesson(lesson.id), [enterLesson, lesson.id]);
+  const resetLesson = useCallback(() => {
+    // IMP-242: replaying the lesson from scratch may re-answer its
+    // prediction. Clear only this lesson's persisted prediction so reload
+    // stays unlocked until a new choice is recorded; other lessons, step
+    // ticks and completedLessons keep enterLesson's preserve-ticks semantics.
+    // (Navigating to a lesson via enterLesson alone must NOT clear it.)
+    setProgress((p) => {
+      if (p.predictionsChosen[lesson.id] === undefined && p.predictionsAnswered[lesson.id] === undefined) return p;
+      const predictionsChosen = { ...p.predictionsChosen };
+      delete predictionsChosen[lesson.id];
+      const predictionsAnswered = { ...p.predictionsAnswered };
+      delete predictionsAnswered[lesson.id];
+      const nextP: Progress = { ...p, predictionsChosen, predictionsAnswered };
+      saveProgress(nextP);
+      return nextP;
+    });
+    enterLesson(lesson.id);
+  }, [enterLesson, lesson.id]);
 
   const index = lessonIndex(lesson.id);
   const next = LESSONS[index + 1] ?? null;

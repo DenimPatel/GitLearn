@@ -6,16 +6,27 @@ import type { Prediction as PredictionData } from '../../curriculum/types';
  *  it is that committing to an answer turns passive reading into a belief that
  *  can then be corrected.
  *  IMP-009: real radiogroup semantics, sr state text, and the choice is
- *  persisted so revisiting a lesson does not re-ask a answered question. */
+ *  persisted so revisiting a lesson does not re-ask a answered question.
+ *  IMP-242: sync when the persisted choice changes externally (lesson reset
+ *  clears it to undefined, another tab re-answers) — otherwise the mounted
+ *  component would stay locked on its first-mount state forever. */
 export function Prediction({ data, onAnswer, initialChoice }: {
   data: PredictionData;
   onAnswer: (choice: number, correct: boolean) => void;
   initialChoice?: number;
 }) {
   const groupId = useId();
-  const [choice, setChoice] = useState<number | null>(
-    initialChoice !== undefined && initialChoice >= 0 && initialChoice < data.options.length ? initialChoice : null,
-  );
+  const valid = (v: number | undefined): number | null =>
+    v !== undefined && v >= 0 && v < data.options.length ? v : null;
+  const [choice, setChoice] = useState<number | null>(() => valid(initialChoice));
+  // Adjust state when the prop changes (React's render-phase pattern): a
+  // cleared choice (reset lesson) must unlock in place, a newly recorded one
+  // must lock. Local picks that the parent echoes back sync to the same value.
+  const [seenInitial, setSeenInitial] = useState(initialChoice);
+  if (initialChoice !== seenInitial) {
+    setSeenInitial(initialChoice);
+    setChoice(valid(initialChoice));
+  }
   const answered = choice !== null;
   const correct = choice === data.answerIndex;
 

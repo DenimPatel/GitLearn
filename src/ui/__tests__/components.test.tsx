@@ -21,12 +21,20 @@ if (typeof Element !== 'undefined') {
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
-function mount(el: React.ReactElement): { container: HTMLDivElement; unmount: () => void } {
+function mount(el: React.ReactElement): {
+  container: HTMLDivElement;
+  unmount: () => void;
+  rerender: (el: React.ReactElement) => void;
+} {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
   act(() => { root.render(el); });
-  return { container, unmount: () => { act(() => root.unmount()); container.remove(); } };
+  return {
+    container,
+    unmount: () => { act(() => root.unmount()); container.remove(); },
+    rerender: (next: React.ReactElement) => { act(() => { root.render(next); }); },
+  };
 }
 
 describe('Prediction (IMP-155)', () => {
@@ -56,6 +64,24 @@ describe('Prediction (IMP-155)', () => {
     const inputs = container.querySelectorAll<HTMLInputElement>('input[type="radio"]');
     act(() => { inputs[1].click(); });
     expect(onAnswer).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it('IMP-242: clearing initialChoice (lesson reset) unlocks a re-answer and records the new choice', () => {
+    const onAnswer = vi.fn();
+    const { container, unmount, rerender } = mount(<Prediction data={data} onAnswer={onAnswer} initialChoice={0} />);
+    let inputs = container.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    expect(container.textContent).toContain('Not quite.');
+    expect(inputs[0].disabled).toBe(true);
+    // Lesson reset clears the stored choice: the prop drops to undefined and
+    // the already-mounted component must unlock, not stay locked forever.
+    rerender(<Prediction data={data} onAnswer={onAnswer} />);
+    inputs = container.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    expect(inputs[2].disabled).toBe(false);
+    expect(container.textContent).not.toContain('Not quite.');
+    act(() => { inputs[2].click(); });
+    expect(onAnswer).toHaveBeenCalledWith(2, true);
+    expect(container.textContent).toContain('Right.');
     unmount();
   });
 });
@@ -306,5 +332,78 @@ describe('App Previous lesson wiring (IMP-233)', () => {
     expect(prevFirst).toBeDefined();
     expect(prevFirst?.disabled).toBe(true);
     unmount();
+  });
+});
+
+/** IMP-242: a prediction is a lesson-scoped checkpoint. Reset lesson (full
+ *  replay) clears only that lesson's saved prediction so it can be answered
+ *  again and the new choice persists across reload. Reset step is a
+ *  step-scoped world rewind only — it must leave the prediction locked.
+ *  Un-reset lessons stay locked (hydration tests above). */
+describe('Prediction lesson reset (IMP-242)', () => {
+  afterEach(async () => {
+    await new Promise((r) => setTimeout(r, 350));
+    localStorage.clear();
+  });
+
+  function clickResetTwice(container: HTMLDivElement, label: string): void {
+    const firstBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.trim() === label);
+    expect(firstBtn).toBeDefined();
+    act(() => { firstBtn?.click(); });
+    const confirmBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.trim() === 'Click again to confirm');
+    expect(confirmBtn).toBeDefined();
+    act(() => { confirmBtn?.click(); });
+  }
+
+  it('Reset lesson unlocks and re-records; Reset step leaves prediction locked; reload keeps new choice', async () => {
+    const target = LESSONS.find((l) => l.prediction);
+    const other = LESSONS.find((l) => l.prediction && (!target || l.id !== target.id));
+    if (!target?.prediction || !other?.prediction) throw new Error('need two prediction lessons');
+    const pred = target.prediction;
+    const wrong = (pred.answerIndex + 1) % pred.options.length;
+    localStorage.clear();
+    seedProgress({
+      seenIntro: true,
+      currentLessonId: target.id,
+      predictionsAnswered: { [target.id]: false, [other.id]: true },
+      predictionsChosen: { [target.id]: wrong, [other.id]: other.prediction.answerIndex },
+    });
+    const first = mount(<App />);
+    const radios = () => first.container.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    expect(radios().length).toBe(pred.options.length);
+    expect(radios()[wrong].disabled).toBe(true);
+    expect(first.container.textContent).toContain('Not quite.');
+
+    // Reset step: world/history rewind only, prediction stays locked.
+    clickResetTwice(first.container, 'Reset step');
+    expect(radios()[wrong].disabled).toBe(true);
+    expect(first.container.textContent).toContain('Not quite.');
+
+    // Reset lesson: prediction answerable again in the same mount.
+    clickResetTwice(first.container, 'Reset lesson');
+    expect(radios()[pred.answerIndex].disabled).toBe(false);
+    expect(first.container.textContent).not.toContain('Not quite.');
+    act(() => { radios()[pred.answerIndex].click(); });
+    expect(first.container.textContent).toContain('Right.');
+    first.unmount();
+
+    // New choice persisted (debounced save), other lesson untouched.
+    await new Promise((r) => setTimeout(r, 350));
+    const saved = JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? '{}') as {
+      predictionsChosen?: Record<string, number>;
+      predictionsAnswered?: Record<string, boolean>;
+    };
+    expect(saved.predictionsChosen?.[target.id]).toBe(pred.answerIndex);
+    expect(saved.predictionsAnswered?.[target.id]).toBe(true);
+    expect(saved.predictionsChosen?.[other.id]).toBe(other.prediction.answerIndex);
+
+    // Reload: fresh mount hydrates the new answer, locked.
+    const second = mount(<App />);
+    const radios2 = second.container.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    expect(radios2[pred.answerIndex].disabled).toBe(true);
+    expect(second.container.textContent).toContain('Right.');
+    second.unmount();
   });
 });
