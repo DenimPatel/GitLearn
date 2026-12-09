@@ -225,7 +225,7 @@ const mv: CommandSpec = {
 };
 
 const commit: CommandSpec = {
-  name: 'commit', summary: 'Record the staged snapshot in history',
+  name: 'commit', summary: 'Record the staged snapshot in history (signing is unavailable in the simulator)',
   syntax: 'git commit -m "message"',
   flags: [
     { long: 'message', short: 'm', arg: 'required', repeatable: true },
@@ -235,7 +235,6 @@ const commit: CommandSpec = {
     { long: 'no-edit', arg: 'none' },
     { long: 'fixup', arg: 'required' },
     { long: 'gpg-sign', short: 'S', arg: 'optional' },
-    { long: 'no-verify', arg: 'none' },
   ],
   concepts: ['commit-object', 'snapshot', 'index', 'branch-advance'],
   handler: ({ world, args, out }) => {
@@ -245,6 +244,8 @@ const commit: CommandSpec = {
     if (!repo.config['user.name'] || !repo.config['user.email']) throw E.identityUnknown();
     // IMP-143: -S checks for a signing key like real git (and refuses without
     // one), but this simulator performs no cryptography — it says so.
+    // IMP-167: the success line must not claim a signature (no gpgsig header
+    // is ever written); it states signing is unavailable instead.
     const wantSign = args.flags['gpg-sign'] !== undefined;
     if (wantSign && !repo.config['user.signingkey']) {
       throw E.shell('error: gpg failed to sign the data\nerror: signing key not configured (set user.signingkey first)');
@@ -298,7 +299,7 @@ const commit: CommandSpec = {
 
     const rootNote = !parents.length ? ' (root-commit)' : '';
     out.line(`[${headLabel(repo)}${rootNote} ${short(oid)}] ${firstLine(message)}`);
-    if (wantSign) out.line('Commit signed (simulated — no cryptography is performed here; the signature proves the key was configured).');
+    if (wantSign) out.line('No signature was written (signing is unavailable in the simulator — no cryptography is performed here).');
     if (!merging) {
       const stat = statBetween(repo, parentTree, tree);
       out.line(summaryLine(stat));

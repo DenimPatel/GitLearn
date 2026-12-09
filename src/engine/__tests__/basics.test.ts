@@ -291,3 +291,42 @@ describe('git add -u / --update (tracked files only)', () => {
     }
   });
 });
+
+describe('dead spec-only flags (IMP-167)', () => {
+  it('commit help does not list --no-verify and states signing is unavailable', () => {
+    const w = oneCommit();
+    for (const cmd of ['git commit -h', 'git help commit']) {
+      const help = exec(w, cmd).stdout.join('\n');
+      expect(help).toContain('usage:');
+      expect(help).not.toContain('--no-verify');
+      expect(help).toContain('signing is unavailable in the simulator');
+    }
+  });
+
+  it('commit --no-verify errors honestly and changes nothing', () => {
+    let w = oneCommit();
+    w = run(['echo "v2" > README.md', 'git add README.md'], w);
+    const before = headOid(w.local);
+    const r = exec(w, 'git commit --no-verify -m "v2"');
+    expect(r.exitCode).not.toBe(0);
+    expect(r.stderr.join('\n')).toContain('unknown option');
+    expect(r.stderr.join('\n')).toContain('--no-verify');
+    expect(headOid(r.world.local)).toBe(before);
+  });
+
+  it('commit -S output claims no signature header and show has no gpgsig', () => {
+    let w = oneCommit();
+    w = run(['git config user.signingkey test-key', 'echo "v2" > README.md', 'git add README.md'], w);
+    const before = headOid(w.local);
+    const r = exec(w, 'git commit -S -m "signed change"');
+    expect(r.exitCode).toBe(0);
+    expect(headOid(r.world.local)).not.toBe(before);
+    const out = r.stdout.join('\n');
+    expect(out).not.toContain('Commit signed');
+    expect(out).not.toContain('gpgsig');
+    expect(out).toContain('signing is unavailable in the simulator');
+    const shown = exec(r.world, 'git show HEAD');
+    expect(shown.exitCode).toBe(0);
+    expect(shown.stdout.join('\n')).not.toContain('gpgsig');
+  });
+});

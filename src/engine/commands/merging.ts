@@ -116,7 +116,6 @@ const merge: CommandSpec = {
     { long: 'message', short: 'm', arg: 'required' },
     { long: 'squash', arg: 'none' },
     { long: 'strategy-option', short: 'X', arg: 'required' },
-    { long: 'edit', short: 'e', arg: 'none' },
   ],
   concepts: ['merge', 'merge-base', 'fast-forward', 'three-way-merge', 'conflict-resolution'],
   handler: ({ world, args, out }) => {

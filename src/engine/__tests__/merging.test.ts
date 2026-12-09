@@ -80,4 +80,25 @@ describe('merging', () => {
     expect(r.exitCode).toBe(0);
     expect(r.stdout.join('\n')).toContain('Already up to date');
   });
+
+  it('IMP-167: merge help does not list -e/--edit and using it errors honestly', () => {
+    const w = run([
+      'git init', 'echo "base" > a.txt', 'git add .', 'git commit -m "base"',
+      'git switch -c feature', 'echo "feat" > f.txt', 'git add .', 'git commit -m "feat"',
+      'git switch main',
+    ]);
+    for (const cmd of ['git merge -h', 'git help merge']) {
+      const help = exec(w, cmd).stdout.join('\n');
+      expect(help).toContain('usage:');
+      expect(help).not.toContain('--edit');
+      expect(help).not.toMatch(/(^|[\s,])-e([\s]|$)/);
+    }
+    const before = headOid(w.local);
+    for (const cmd of ['git merge -e feature', 'git merge --edit feature']) {
+      const r = exec(w, cmd);
+      expect(r.exitCode).not.toBe(0);
+      expect(r.stderr.join('\n')).toContain('unknown option');
+      expect(headOid(r.world.local)).toBe(before);
+    }
+  });
 });
