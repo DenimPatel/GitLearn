@@ -5,18 +5,18 @@ import {
   HEAD, headLabel, headOid, resolveSymbolic, shortenRef, updateRef,
 } from '../refs';
 import { firstLine, readBlob, readCommit, short, writeObject } from '../objects';
-import { revParse } from '../revparse';
+import { commitRange, revParse } from '../revparse';
 import { flatTreeOfCommit, writeFlatTree, writeTreeFromIndex } from '../trees';
 import { hasUnmerged, indexFromFlat, indexFlat, indexRemove, indexSet } from '../gitIndex';
 import { hardResetTo, writeFile, deleteFile, worktreeFlat, worktreePaths, ignored } from '../worktree';
 import { status } from '../status';
-import { revertCommit } from '../merge/apply';
+import { revertCommit, revertCommitMainline } from '../merge/apply';
 import { renderStat, unifiedDiff } from '../diff/unified';
 import { mergeTrees } from '../merge/mergeTrees';
 import { applyMergeResult, reportMerge } from './merging';
 import { signature } from '../clock';
 import { requireHead } from './branching';
-import type { Repository } from '../types';
+import type { Oid, Repository } from '../types';
 
 const restore: CommandSpec = {
   name: 'restore', summary: 'Throw away changes, or unstage them',
@@ -137,17 +137,14 @@ function unstagedAfterReset(repo: Repository): string[] {
 const revert: CommandSpec = {
   name: 'revert', summary: 'Undo a commit by adding a new one that reverses it',
   syntax: 'git revert <commit>',
-  flags: [{ long: 'no-edit', arg: 'none' }, { long: 'abort', arg: 'none' }, { long: 'continue', arg: 'none' }],
+  flags: [
+    { long: 'no-edit', arg: 'none' }, { long: 'abort', arg: 'none' }, { long: 'continue', arg: 'none' },
+    { long: 'mainline', short: 'm', arg: 'required' },
+  ],
   concepts: ['revert', 'undo', 'shared-history'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
 
-    if (args.flags.continue !== undefined) {
-      if (repo.operation.kind !== 'revert') throw E.noMergeInProgress();
-      if (hasUnmerged(repo.index)) throw E.unmergedFiles();
-      finishRevert(repo, out as never);
-      return;
-    }
     if (args.flags.abort !== undefined) {
       if (repo.operation.kind !== 'revert') throw E.noMergeInProgress();
       repo.operation = { kind: 'none' };
@@ -155,22 +152,62 @@ const revert: CommandSpec = {
       return;
     }
 
-    const head = requireHead(repo);
-    const target = revParse(repo, args.positionals[0] ?? HEAD);
-    const c = readCommit(repo, target);
-    const message = `Revert "${firstLine(c.message)}"\n\nThis reverts commit ${target}.`;
+    const continuing = args.flags.continue !== undefined;
+    if (continuing && repo.operation.kind !== 'revert') throw E.noMergeInProgress();
+    if (continuing && hasUnmerged(repo.index)) throw E.unmergedFiles();
+    requireHead(repo);
 
-    const result = revertCommit(repo, head, target, headLabel(repo), `parent of ${short(target)}`);
-    applyMergeResult(repo, result);
-    if (reportMerge(result, out as never)) {
-      repo.operation = { kind: 'revert', reverting: target, message };
-      out.line('error: could not revert ' + short(target) + '... ' + firstLine(c.message));
-      out.line('hint: after resolving the conflicts, mark them with "git add"');
-      out.line('hint: and then run "git revert --continue"');
-      out.exit(1);
-      return;
+    // IMP-178: mirror cherry-pick's queue, ranges newest-first, explicit in listed order.
+    const mainlineRaw = (args.flags.mainline as string[] | undefined)?.[0];
+    const storedMainline = repo.operation.kind === 'revert' ? repo.operation.mainline : undefined;
+    const mainlineNum: number | null = mainlineRaw !== undefined ? parseInt(mainlineRaw, 10) : storedMainline ?? null;
+    const storedMessage = repo.operation.kind === 'revert' ? repo.operation.message : null;
+    const pending: Oid[] = continuing
+      ? (repo.operation.kind === 'revert' ? [repo.operation.reverting, ...(repo.operation.remaining ?? [])] : [])
+      : args.positionals.length
+        ? args.positionals.flatMap((p) => {
+            const range = p.match(/^(.+)\.\.(.+)$/);
+            if (range && !p.includes('...')) return commitRange(repo, revParse(repo, range[1]), revParse(repo, range[2])).reverse();
+            return [revParse(repo, p)];
+          })
+        : [revParse(repo, HEAD)];
+
+    // IMP-178: validate the whole queue up front — a merge without `-m` refuses
+    // the command (128) applying nothing; `--continue` entry 0 is exempt.
+    for (let i = 0; i < pending.length; i++) {
+      if (continuing && i === 0) continue;
+      if (readCommit(repo, pending[i]).parents.length > 1 && mainlineNum === null) {
+        throw E.mergeNoMainline(pending[i], 'revert');
+      }
     }
-    finishRevert(repo, out as never, message);
+
+    for (let i = 0; i < pending.length; i++) {
+      const target = pending[i];
+      const c = readCommit(repo, target);
+      const message = continuing && i === 0 && storedMessage !== null ? storedMessage
+        : `Revert "${firstLine(c.message)}"\n\nThis reverts commit ${target}.`;
+
+      if (continuing && i === 0) {
+        // The conflict was resolved by hand; just record it, then carry on.
+        finishRevert(repo, out as never, message);
+        continue;
+      }
+
+      const head = headOid(repo)!;
+      const result = mainlineNum !== null
+        ? revertCommitMainline(repo, head, target, mainlineNum, headLabel(repo), `parent of ${short(target)}`)
+        : revertCommit(repo, head, target, headLabel(repo), `parent of ${short(target)}`);
+      applyMergeResult(repo, result);
+      if (reportMerge(result, out as never)) {
+        repo.operation = { kind: 'revert', reverting: target, message, remaining: pending.slice(i + 1), ...(mainlineNum !== null ? { mainline: mainlineNum } : {}) };
+        out.line('error: could not revert ' + short(target) + '... ' + firstLine(c.message));
+        out.line('hint: after resolving the conflicts, mark them with "git add"');
+        out.line('hint: and then run "git revert --continue"');
+        out.exit(1);
+        return;
+      }
+      finishRevert(repo, out as never, message);
+    }
   },
 };
 

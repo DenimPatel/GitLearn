@@ -256,6 +256,12 @@ export const E = {
 
   noStash: () => new GitError(['No stash entries found.'], 1, [], 'no-stash'),
 
+  // IMP-178: real git refuses a merge cherry-pick/revert with no -m, exit 128.
+  mergeNoMainline: (oid: string, cmd: string) => new GitError(
+    [`error: commit ${oid} is a merge but no -m option was given.`, `fatal: ${cmd} failed`],
+    128, [], 'merge-no-mainline',
+  ),
+
   stashDirtyConflict: () =>
     new GitError(['error: could not restore untracked files from stash'], 1, [], 'stash-conflict'),
 

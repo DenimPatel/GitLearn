@@ -62,6 +62,16 @@ export function revertCommit(
   return mergeTreesForRevert(repo, target, onto, parent, ontoLabel, targetLabel);
 }
 
+/** IMP-178: `git revert -m <n>` of a merge undoes the change vs the n-th parent. */
+export function revertCommitMainline(
+  repo: Repository, onto: Oid, target: Oid, mainline: number, ontoLabel: string, targetLabel: string,
+): TreeMergeResult {
+  const parents = readCommit(repo, target).parents;
+  const parent = parents[mainline - 1] ?? null;
+  if (!parent && parents.length) throw new Error(`mainline parent ${mainline} does not exist`);
+  return mergeTreesForRevert(repo, target, onto, parent, ontoLabel, targetLabel);
+}
+
 function mergeTreesForRevert(
   repo: Repository, base: Oid, ours: Oid, theirs: Oid | null, oursLabel: string, theirsLabel: string,
 ): TreeMergeResult {

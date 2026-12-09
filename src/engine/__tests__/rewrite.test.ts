@@ -205,4 +205,69 @@ describe('cherry-pick', () => {
     expect(readBlob(w.local, indexFlat(w.local.index)['f.txt']!).content).toBe('resolved\n');
     expect(status(w.local).staged).toContainEqual({ path: 'f.txt', state: 'staged-modified' });
   });
+
+  // IMP-178: merge without -m refused (128), atomically; -n and lists too.
+  const mergedWorld = (): { w: World; merge: string } => {
+    const w = run([
+      'git init', 'echo "base" > a.txt', 'git add .', 'git commit -m "base"',
+      'git switch -c feature', 'echo "feat" > f.txt', 'git add f.txt', 'git commit -m "feat"',
+      'git switch main', 'echo "main" > m.txt', 'git add m.txt', 'git commit -m "main work"',
+      'git merge feature -m "Merge feature"', 'git switch -c picked HEAD~1',
+    ]);
+    const merge = Object.values(w.local.objects).find((o) => o.type === 'commit' && o.parents.length === 2)!.oid;
+    return { w, merge };
+  };
+
+  it('cherry-pick of a merge without -m is refused with exit 128 and applies nothing', () => {
+    const { w, merge } = mergedWorld();
+    const headBefore = headOid(w.local)!;
+    const r = exec(w, `git cherry-pick ${merge}`);
+    expect(r.exitCode).toBe(128);
+    expect(r.stderr.join('\n')).toContain('is a merge but no -m option was given');
+    expect(r.stderr.join('\n')).toContain('fatal: cherry-pick failed');
+    expect(headOid(r.world.local)).toBe(headBefore);
+    expect(r.world.local.operation.kind).toBe('none');
+    expect(r.world.local.worktree.files['f.txt']).toBeUndefined();
+    // `-n` refused before anything is staged.
+    const rn = exec(w, `git cherry-pick -n ${merge}`);
+    expect(rn.exitCode).toBe(128);
+    expect(rn.stderr.join('\n')).toContain('is a merge but no -m option was given');
+    expect(headOid(rn.world.local)).toBe(headBefore);
+    expect(indexFlat(rn.world.local.index)['f.txt']).toBeUndefined();
+    // A merge anywhere in the list refuses everything, even earlier picks.
+    const feat = Object.values(w.local.objects).find((o) => o.type === 'commit' && firstLine(o.message) === 'feat')!.oid;
+    const rl = exec(w, `git cherry-pick ${feat} ${merge}`);
+    expect(rl.exitCode).toBe(128);
+    expect(rl.stderr.join('\n')).toContain('is a merge but no -m option was given');
+    expect(headOid(rl.world.local)).toBe(headBefore);
+    expect(rl.world.local.worktree.files['f.txt']).toBeUndefined();
+  });
+
+  it('cherry-pick -m 2 of a merge diffs against the second parent', () => {
+    const { w, merge } = mergedWorld();
+    const r = exec(run(['git switch feature'], w), `git cherry-pick -m 2 ${merge}`);
+    expect(r.exitCode).toBe(0);
+    expect(fileLines(r.world, 'm.txt')).toEqual(['main']);
+    expect(fileLines(r.world, 'f.txt')).toEqual(['feat']);
+    expect(firstLine(readCommit(r.world.local, headOid(r.world.local)!).message)).toBe('Merge feature');
+  });
+
+  it('cherry-pick --continue after a conflicted -m pick needs no repeated -m', () => {
+    let w = run([
+      'git init', 'echo "base" > a.txt', 'git add .', 'git commit -m "base"',
+      'git switch -c feature', 'echo "feat" > g.txt', 'git add g.txt', 'git commit -m "feat"',
+      'git switch main', 'echo "main" > m.txt', 'git add m.txt', 'git commit -m "main work"',
+      'git merge feature -m "Merge feature"', 'git switch -c dest HEAD~2', 'echo "dest" > g.txt',
+      'git add g.txt', 'git commit -m "dest g"',
+    ]);
+    const merge = Object.values(w.local.objects).find((o) => o.type === 'commit' && o.parents.length === 2)!.oid;
+    const r = exec(w, `git cherry-pick -m 1 ${merge}`);
+    expect(r.exitCode).toBe(1);
+    expect(r.world.local.operation.kind).toBe('cherry-pick');
+    expect(unmergedPaths(r.world.local.index)).toEqual(['g.txt']);
+    w = run(['echo "resolved" > g.txt', 'git add g.txt', 'git cherry-pick --continue'], r.world);
+    expect(w.local.operation.kind).toBe('none');
+    expect(fileLines(w, 'g.txt')).toEqual(['resolved']);
+    expect(firstLine(readCommit(w.local, headOid(w.local)!).message)).toBe('Merge feature');
+  });
 });

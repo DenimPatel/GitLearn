@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { exec, fileLines, run } from './helpers';
+import { exec, fileLines, graph, run } from './helpers';
 import { headOid } from '../refs';
-import { indexFlat } from '../gitIndex';
+import { indexFlat, unmergedPaths } from '../gitIndex';
 import { flatTreeOfCommit } from '../trees';
 import { status } from '../status';
 import type { World } from '../types';
@@ -83,6 +83,103 @@ describe('revert', () => {
     const head = headOid(w.local)!;
     expect(head).not.toBe(before);
     expect((w.local.objects[head] as { parents: string[] }).parents).toEqual([before]);
+  });
+
+  // IMP-178: revert ranges/multiples + merge mainline rule (128).
+  const subjects = (w: World): string[] => graph(w).map((l) => l.replace(/^\w+ (\([^)]*\) )?/, ''));
+  const mergedHistory = (): { w: World; merge: string; mainwork: string } => {
+    const w = run([
+      'git init', 'echo "base" > a.txt', 'git add .', 'git commit -m "base"',
+      'git switch -c feature', 'echo "feat" > f.txt', 'git add f.txt', 'git commit -m "feat"',
+      'git switch main', 'echo "main" > m.txt', 'git add m.txt', 'git commit -m "main work"',
+      'git merge feature -m "Merge feature"',
+    ]);
+    const merge = headOid(w.local)!;
+    return { w, merge, mainwork: (w.local.objects[merge] as { parents: string[] }).parents[0] };
+  };
+
+  it('revert of a merge without -m is refused with exit 128 and applies nothing', () => {
+    const { w, merge } = mergedHistory();
+    const r = exec(w, `git revert --no-edit ${merge}`);
+    expect(r.exitCode).toBe(128);
+    expect(r.stderr.join('\n')).toContain('is a merge but no -m option was given');
+    expect(r.stderr.join('\n')).toContain('fatal: revert failed');
+    expect(headOid(r.world.local)).toBe(merge);
+    expect(r.world.local.operation.kind).toBe('none');
+    expect(fileLines(r.world, 'f.txt')).toEqual(['feat']); expect(fileLines(r.world, 'm.txt')).toEqual(['main']);
+  });
+
+  it('revert -m 1/-m 2 of a merge undoes the change against that parent only', () => {
+    const { w, merge } = mergedHistory();
+    const r1 = exec(w, `git revert --no-edit -m 1 ${merge}`);
+    expect(r1.exitCode).toBe(0);
+    expect(r1.world.local.worktree.files['f.txt']).toBeUndefined();
+    expect(fileLines(r1.world, 'm.txt')).toEqual(['main']);
+    expect(subjects(r1.world)[0]).toBe('Revert "Merge feature"');
+    const r2 = exec(w, `git revert --no-edit -m 2 ${merge}`);
+    expect(r2.exitCode).toBe(0);
+    expect(r2.world.local.worktree.files['m.txt']).toBeUndefined();
+    expect(fileLines(r2.world, 'f.txt')).toEqual(['feat']);
+    expect(subjects(r2.world)[0]).toBe('Revert "Merge feature"');
+  });
+
+  it('revert of a range containing a merge without -m refuses the whole command', () => {
+    const { w, mainwork } = mergedHistory();
+    const withTweak = run(['echo "tweak" >> a.txt', 'git commit -am "tweak"'], w);
+    const headBefore = headOid(withTweak.local)!;
+    const r = exec(withTweak, `git revert --no-edit ${mainwork}..HEAD`);
+    expect(r.exitCode).toBe(128);
+    expect(r.stderr.join('\n')).toContain('is a merge but no -m option was given');
+    expect(headOid(r.world.local)).toBe(headBefore);
+    expect(fileLines(r.world, 'a.txt')).toEqual(['base', 'tweak']);
+  });
+
+  it('revert honours several commits in the order listed', () => {
+    const w = run([
+      'git init', 'echo "base" > base.txt', 'git add .', 'git commit -m "base"',
+      'echo "a" > a.txt', 'git add .', 'git commit -m "add a"',
+      'echo "b" > b.txt', 'git add .', 'git commit -m "add b"',
+      'echo "c" > c.txt', 'git add .', 'git commit -m "add c"',
+    ]);
+    const bySubject = (s: string) => Object.values(w.local.objects)
+      .find((o) => o.type === 'commit' && o.message.startsWith(s))!.oid;
+    const r = exec(w, `git revert --no-edit ${bySubject('add a')} ${bySubject('add b')}`);
+    expect(r.exitCode).toBe(0);
+    expect(r.world.local.worktree.files['a.txt']).toBeUndefined();
+    expect(r.world.local.worktree.files['b.txt']).toBeUndefined();
+    expect(fileLines(r.world, 'c.txt')).toEqual(['c']);
+    expect(subjects(r.world).slice(0, 2)).toEqual(['Revert "add b"', 'Revert "add a"']);
+  });
+
+  it('revert A..B reverts the whole range newest-first', () => {
+    const w = run([
+      'git init', 'echo "l0" > f.txt', 'git add .', 'git commit -m "l0"',
+      'echo "l1" >> f.txt', 'git commit -am "l1"', 'echo "l2" >> f.txt', 'git commit -am "l2"',
+      'echo "l3" >> f.txt', 'git commit -am "l3"',
+    ]);
+    const r = exec(w, 'git revert --no-edit HEAD~3..HEAD');
+    expect(r.exitCode).toBe(0);
+    expect(fileLines(r.world, 'f.txt')).toEqual(['l0']);
+    expect(subjects(r.world)).toEqual(['Revert "l1"', 'Revert "l2"', 'Revert "l3"', 'l3', 'l2', 'l1', 'l0']);
+  });
+
+  it('a conflict mid-revert stops, and --continue resumes the remaining commits', () => {
+    const w = run(['git init', 'echo "v0" > f.txt', 'git add .', 'git commit -m "v0"',
+      'echo "v1" > f.txt', 'git commit -am "v1"', 'echo "v2" > f.txt', 'git commit -am "v2"']);
+    const v2Oid = headOid(w.local)!;
+    const v1Oid = (w.local.objects[v2Oid] as { parents: string[] }).parents[0];
+    const r = exec(w, `git revert --no-edit ${v1Oid} ${v2Oid}`);
+    expect(r.exitCode).toBe(1);
+    expect(r.world.local.operation.kind).toBe('revert');
+    expect(unmergedPaths(r.world.local.index)).toEqual(['f.txt']);
+    const r2 = exec(run(['echo "resolved" > f.txt', 'git add f.txt'], r.world), 'git revert --continue');
+    expect(r2.exitCode).toBe(1);
+    expect(r2.world.local.operation.kind).toBe('revert');
+    expect(subjects(r2.world)[0]).toBe('Revert "v1"');
+    const done = run(['echo "final" > f.txt', 'git add f.txt', 'git revert --continue'], r2.world);
+    expect(done.local.operation.kind).toBe('none');
+    expect(fileLines(done, 'f.txt')).toEqual(['final']);
+    expect(subjects(done).slice(0, 2)).toEqual(['Revert "v2"', 'Revert "v1"']);
   });
 });
 

@@ -158,7 +158,7 @@ const cherryPick: CommandSpec = {
       if (hasUnmerged(repo.index)) throw E.unmergedFiles();
     }
 
-    const mainline = (args.flags.mainline as string[] | undefined)?.[0];
+    const mainlineRaw = (args.flags.mainline as string[] | undefined)?.[0];
     // IMP-166: `-n` stages the pick and creates no commit. A conflicted `-n`
     // pick remembers that in the sequencer state, so a plain `--continue`
     // (after resolving and staging by hand) resumes staging the remaining
@@ -166,7 +166,11 @@ const cherryPick: CommandSpec = {
     const storedNoCommit = repo.operation.kind === 'cherry-pick' && repo.operation.noCommit === true;
     const noCommit = args.flags['no-commit'] !== undefined
       || (args.flags.continue !== undefined && storedNoCommit);
-    const pending: Oid[] = args.flags.continue !== undefined
+    const continuing = args.flags.continue !== undefined;
+    // IMP-178: a conflicted `-m` pick remembers its mainline for `--continue`.
+    const storedMainline = repo.operation.kind === 'cherry-pick' ? repo.operation.mainline : undefined;
+    const mainlineNum: number | null = mainlineRaw !== undefined ? parseInt(mainlineRaw, 10) : storedMainline ?? null;
+    const pending: Oid[] = continuing
       ? (repo.operation.kind === 'cherry-pick' ? [repo.operation.picking, ...repo.operation.remaining] : [])
       : args.positionals.flatMap((p) => {
           // IMP-097: `git cherry-pick A..B` replays the whole range, oldest first.
@@ -176,7 +180,14 @@ const cherryPick: CommandSpec = {
         });
     if (!pending.length) throw E.unknownRevision(args.positionals[0] ?? '');
 
-    const continuing = args.flags.continue !== undefined;
+    // IMP-178: validate the queue up front — a merge without `-m` refuses (128)
+    // applying nothing; `--continue` entry 0 is already applied, so exempt.
+    for (let i = 0; i < pending.length; i++) {
+      if (continuing && i === 0) continue;
+      if (readCommit(repo, pending[i]).parents.length > 1 && mainlineNum === null) {
+        throw E.mergeNoMainline(pending[i], 'cherry-pick');
+      }
+    }
     for (let i = 0; i < pending.length; i++) {
       const pick = pending[i];
       const onto = requireHead(repo);
@@ -207,11 +218,11 @@ const cherryPick: CommandSpec = {
         // created, and a clean finish leaves the sequencer state clean.
         const baseline = indexFlat(repo.index);
         const staged = applyCommitOntoIndex(
-          repo, pick, mainline ? parseInt(mainline, 10) : null, 'HEAD', firstLine(original.message),
+          repo, pick, mainlineNum, 'HEAD', firstLine(original.message),
         );
         applyOverlayResult(repo, staged, baseline);
         if (reportMerge(staged, out as never)) {
-          repo.operation = { kind: 'cherry-pick', picking: pick, remaining: pending.slice(i + 1), noCommit: true };
+          repo.operation = { kind: 'cherry-pick', picking: pick, remaining: pending.slice(i + 1), noCommit: true, ...(mainlineNum !== null ? { mainline: mainlineNum } : {}) };
           out.line(
             `error: could not apply ${short(pick)}... ${firstLine(original.message)}`,
             'hint: After resolving the conflicts, mark them with',
@@ -223,12 +234,12 @@ const cherryPick: CommandSpec = {
         continue;
       }
 
-      const result = mainline
-        ? applyCommitMainline(repo, onto, pick, parseInt(mainline, 10), 'HEAD', firstLine(original.message))
+      const result = mainlineNum !== null
+        ? applyCommitMainline(repo, onto, pick, mainlineNum, 'HEAD', firstLine(original.message))
         : applyCommit(repo, onto, pick, 'HEAD', firstLine(original.message));
       applyMergeResult(repo, result);
       if (reportMerge(result, out as never)) {
-        repo.operation = { kind: 'cherry-pick', picking: pick, remaining: pending.slice(i + 1) };
+        repo.operation = { kind: 'cherry-pick', picking: pick, remaining: pending.slice(i + 1), ...(mainlineNum !== null ? { mainline: mainlineNum } : {}) };
         out.line(
           `error: could not apply ${short(pick)}... ${firstLine(original.message)}`,
           'hint: After resolving the conflicts, mark them with',
