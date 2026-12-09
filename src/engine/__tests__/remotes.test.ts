@@ -275,3 +275,81 @@ describe('IMP-171 remote refusals', () => {
     expect(r.world.local.worktree.files['NOTES.md']).toBeUndefined();
   });
 });
+
+describe('IMP-290 full-ref push/fetch destinations', () => {
+  const bogusRefs = (w: World): string[] =>
+    [...Object.keys(w.local.refs), ...Object.keys(w.origin!.refs)]
+      .filter((k) => k.includes('refs/heads/refs/') || k.includes('refs/tags/refs/') || k.includes('refs/remotes/origin/refs/'));
+  const clean = (r: ReturnType<typeof exec>) => { expect(r.exitCode).toBe(0); expect(bogusRefs(r.world)).toEqual([]); };
+  const at = (w: World, repo: 'local' | 'origin', ref: string) => resolveRefToOid(repo === 'local' ? w.local : w.origin!, ref);
+
+  it('push branch destinations: full ≡ short, HEAD/full/no-colon sources', () => {
+    const w = published(); const tip = headOid(w.local)!;
+    let r = exec(w, 'git push origin main:refs/heads/x'); clean(r);
+    const short = exec(published(), 'git push origin main:x');
+    expect(at(r.world, 'origin', 'refs/heads/x')).toBe(tip); expect(at(r.world, 'local', 'refs/remotes/origin/x')).toBe(tip);
+    expect(Object.keys(r.world.origin!.refs).sort()).toEqual(Object.keys(short.world.origin!.refs).sort());
+    r = exec(r.world, 'git push origin HEAD:refs/heads/x2'); clean(r); expect(at(r.world, 'origin', 'refs/heads/x2')).toBe(tip);
+    r = exec(r.world, 'git push origin refs/heads/main:refs/heads/x3'); clean(r); expect(at(r.world, 'origin', 'refs/heads/x3')).toBe(tip);
+    const w2 = run(['echo "more" >> README.md', 'git commit -am "second"'], published());
+    r = exec(w2, 'git push origin refs/heads/main'); clean(r); expect(at(r.world, 'origin', 'refs/heads/main')).toBe(headOid(w2.local));
+  });
+
+  it('push tag destinations create refs/tags/* (annotated oid preserved)', () => {
+    const w = run(['git tag v1', 'git tag -a va -m "annotated"'], published());
+    const tip = headOid(w.local)!; const vaOid = at(w, 'local', 'refs/tags/va')!;
+    let r = exec(w, 'git push origin main:refs/tags/vfull'); clean(r);
+    expect(at(r.world, 'origin', 'refs/tags/vfull')).toBe(tip); expect(r.world.local.refs['refs/remotes/origin/vfull']).toBeUndefined();
+    r = exec(r.world, 'git push origin v1:refs/tags/v1copy'); clean(r); expect(at(r.world, 'origin', 'refs/tags/v1copy')).toBe(tip);
+    r = exec(r.world, 'git push origin va:refs/tags/vacopy'); clean(r);
+    expect(at(r.world, 'origin', 'refs/tags/vacopy')).toBe(vaOid); expect(r.world.origin!.objects[vaOid]?.type).toBe('tag');
+    r = exec(r.world, 'git push origin refs/tags/v1'); clean(r); expect(at(r.world, 'origin', 'refs/tags/v1')).toBe(tip);
+  });
+
+  it('fetch full-ref src/dst updates the named local ref only', () => {
+    const w = run(['git branch mine', 'git tag -a va -m "annotated"', 'git push origin va', 'teammate push main NOTES.md "notes" "teammate commit"'], published());
+    const mine = headOid(w.local)!; const tip = at(w, 'origin', 'refs/heads/main'); const vaOid = at(w, 'local', 'refs/tags/va')!;
+    let r = exec(w, 'git fetch origin refs/heads/main:refs/heads/mine'); clean(r);
+    expect(at(r.world, 'local', 'refs/heads/mine')).toBe(tip); expect(at(r.world, 'local', 'refs/remotes/origin/main')).toBe(tip);
+    expect(headOid(r.world.local)).toBe(mine); expect(r.world.local.worktree.files['NOTES.md']).toBeUndefined();
+    r = exec(r.world, 'git fetch origin refs/heads/main:refs/tags/vfetch'); clean(r); expect(at(r.world, 'local', 'refs/tags/vfetch')).toBe(tip);
+    r = exec(r.world, 'git fetch origin refs/tags/va:refs/tags/vacopy'); clean(r);
+    expect(at(r.world, 'local', 'refs/tags/vacopy')).toBe(vaOid); expect(r.world.local.objects[vaOid]?.type).toBe('tag');
+  });
+
+  it('fetch into checked-out via full-ref dst refuses like short form (IMP-171)', () => {
+    const w = run(['teammate push main NOTES.md "notes" "teammate commit"'], published());
+    for (const cmd of ['git fetch origin main:refs/heads/main', 'git fetch origin refs/heads/main:refs/heads/main', 'git fetch -f origin refs/heads/main:refs/heads/main']) {
+      const r = exec(w, cmd);
+      expect(r.exitCode, cmd).toBe(128); expect(r.stderr.join('\n'), cmd).toContain("refusing to fetch into branch 'refs/heads/main' checked out at"); expect(r.world, cmd).toBe(w);
+    }
+    expect(exec(published(), 'git fetch origin refs/heads/main:refs/heads/main').exitCode).toBe(128);
+  });
+
+  it('fetch +refs/heads/*:refs/heads/* maps branches; refuses when checked out', () => {
+    const w = run(['git tag v1', 'git checkout v1', 'teammate push main NOTES.md "notes" "teammate commit"'], published());
+    const detached = headOid(w.local); const tip = at(w, 'origin', 'refs/heads/main');
+    expect(w.local.refs['HEAD']?.kind).toBe('direct');
+    const r = exec(w, 'git fetch origin +refs/heads/*:refs/heads/*'); clean(r);
+    expect(at(r.world, 'local', 'refs/heads/main')).toBe(tip); expect(headOid(r.world.local)).toBe(detached); expect(r.world.local.worktree.files['NOTES.md']).toBeUndefined();
+    const onMain = run(['teammate push main NOTES.md "notes" "teammate commit"'], published());
+    const refused = exec(onMain, 'git fetch origin +refs/heads/*:refs/heads/*');
+    expect(refused.exitCode).toBe(128); expect(refused.stderr.join('\n')).toContain("refusing to fetch into branch 'refs/heads/main'"); expect(refused.world).toBe(onMain);
+  });
+
+  it('partial destinations refuse atomically; full-ref deletes keep IMP-171 guard', () => {
+    const w = published();
+    for (const cmd of ['git push origin main:refs/heads', 'git push origin main:refs/tags', 'git push origin main:refs/heads/', 'git fetch origin main:refs/heads', 'git fetch origin main:refs/tags/']) {
+      const r = exec(w, cmd);
+      expect(r.exitCode, cmd).toBe(128); expect(r.stderr.join('\n'), cmd).toContain('invalid refspec'); expect(r.world, cmd).toBe(w);
+    }
+    const w2 = run(['git switch -c feature', 'echo "feature" > feature.txt', 'git add .', 'git commit -m "add feature"', 'git push -u origin feature', 'git switch main', 'git tag v1', 'git push origin v1'], published());
+    for (const cmd of ['git push origin :refs/heads/main', 'git push -d origin refs/heads/main']) {
+      const r = exec(w2, cmd);
+      expect(r.exitCode, cmd).toBe(1); expect(r.stderr.join('\n')).toContain('refusing to delete the current branch: refs/heads/main'); expect(r.world).toBe(w2);
+    }
+    let r = exec(w2, 'git push origin :refs/heads/feature'); clean(r);
+    expect(r.world.origin!.refs['refs/heads/feature']).toBeUndefined(); expect(r.world.local.refs['refs/remotes/origin/feature']).toBeUndefined();
+    r = exec(r.world, 'git push origin :refs/tags/v1'); clean(r); expect(r.world.origin!.refs['refs/tags/v1']).toBeUndefined();
+  });
+});

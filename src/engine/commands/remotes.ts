@@ -2,10 +2,10 @@ import { register, requireRepo, type CommandSpec } from '../registry';
 import { E } from '../errors';
 import {
   HEAD, branchRef, currentBranchName, currentBranchRef, headOid, headsPrefix,
-  remoteRef, resolveRefToOid, resolveSymbolic, setHeadDetached, shortenRef, tagRef, updateRef, walkHistory,
+  remoteRef, resolveRefToOid, resolveSymbolic, setHeadDetached, shortenRef, tagRef, tagsPrefix, updateRef, walkHistory,
 } from '../refs';
 import { short, writeObject } from '../objects';
-import { commitRange, isValidShortRefName } from '../revparse';
+import { commitRange, isValidRefName, isValidShortRefName } from '../revparse';
 import { isAncestor, mergeBase } from '../merge/mergeBase';
 import { mergeTrees } from '../merge/mergeTrees';
 import { checkoutTree } from '../worktree';
@@ -29,6 +29,24 @@ function requireOrigin(world: World): Repository {
  *  have no branch checked out (real git: `receive.denyDeleteCurrent`). */
 function assertNotRemoteHead(origin: Repository, branch: string, url: string): void {
   if (resolveSymbolic(origin, HEAD) === branchRef(branch)) throw E.remoteHeadDelete(branch, url);
+}
+
+/** IMP-290: a refspec destination is verbatim when fully qualified
+ *  (`refs/heads/x`, `refs/tags/v1` — probed vs real git 2.43), else
+ *  `refs/heads/<name>`; bare namespaces/malformed full refs are refused. */
+function refspecDst(raw: string): string | null {
+  if (raw.startsWith('refs/')) return raw.split('/').length >= 3 && isValidRefName(raw) ? raw : null;
+  return isValidShortRefName(raw) ? branchRef(raw) : null;
+}
+
+/** IMP-290: a refspec source as a full ref — `HEAD`, verbatim `refs/...`,
+ *  or a short name tried as branch then tag (push's existing precedence). */
+function refspecSrc(repo: Repository, raw: string): string | null {
+  if (raw === HEAD) return HEAD;
+  if (raw.startsWith('refs/')) return repo.refs[raw] ? raw : null;
+  if (repo.refs[branchRef(raw)]) return branchRef(raw);
+  if (repo.refs[tagRef(raw)]) return tagRef(raw);
+  return null;
 }
 
 /** Copies a commit and everything it reaches from one repository into another.
@@ -230,53 +248,79 @@ const fetch: CommandSpec = {
     const refspec = args.positionals.find((x) => x.includes(':'));
     const prune = args.flags.prune !== undefined;
 
-    const fetchBranch = (branch: string, dstBranch: string | null) => {
-      const remoteTip = resolveRefToOid(origin, branchRef(branch));
+    // IMP-290: fetchBranch works in full refs (short = refs/heads/<name>);
+    // tracking refs derive only from a refs/heads/ source, never raw input.
+    const fetchBranch = (srcRef: string, dstRef: string | null, forcePlus = false) => {
+      const remoteTip = resolveRefToOid(origin, srcRef);
       if (!remoteTip) return;
-      const tracking = remoteRef(remoteName, branch);
-      const before = resolveRefToOid(repo, tracking);
-      if (before !== remoteTip) {
-        transferObjects(origin, repo, remoteTip);
-        repo.refs[tracking] = { kind: 'direct', target: remoteTip };
-        updated.push(`   ${before ? short(before) : '*'}..${short(remoteTip)}  ${branch} -> ${remoteName}/${branch}`);
-        out.event({ type: 'ref-moved', ref: tracking, from: before, to: remoteTip });
+      const trackRef = srcRef === HEAD ? resolveSymbolic(origin, HEAD) : srcRef;
+      if (trackRef.startsWith(headsPrefix)) {
+        const trackBranch = trackRef.slice(headsPrefix.length);
+        const tracking = remoteRef(remoteName, trackBranch);
+        const before = resolveRefToOid(repo, tracking);
+        if (before !== remoteTip) {
+          transferObjects(origin, repo, remoteTip);
+          repo.refs[tracking] = { kind: 'direct', target: remoteTip };
+          updated.push(`   ${before ? short(before) : '*'}..${short(remoteTip)}  ${trackBranch} -> ${remoteName}/${trackBranch}`);
+          out.event({ type: 'ref-moved', ref: tracking, from: before, to: remoteTip });
+        }
       }
-      if (dstBranch) {
-        // `git fetch origin main:mine` — a refspec with an explicit destination
-        // is the one fetch form that moves a local branch (fast-forward only).
-        // IMP-171: never into the checked-out branch — real git refuses outright
-        // (exit 128, even with -f / when up to date), because the worktree and
-        // index belong to that branch. A bare repo has no worktree, so it may.
-        const dstRef = branchRef(dstBranch);
-        if (!repo.bare && currentBranchName(repo) === dstBranch) {
+      if (dstRef) {
+        // `git fetch origin main:mine` moves a local ref (FF only). IMP-171:
+        // never into the checked-out branch (128, even -f/up-to-date; bare
+        // may) — compared on the *normalized* dst, so the full-ref form of
+        // the checked-out branch refuses exactly like the short form.
+        const dstBranch = dstRef.startsWith(headsPrefix) ? dstRef.slice(headsPrefix.length) : null;
+        if (!repo.bare && dstBranch !== null && currentBranchName(repo) === dstBranch) {
           throw E.fetchIntoCurrent(dstRef);
         }
         const current = resolveRefToOid(repo, dstRef);
         if (current !== remoteTip) {
-          if (current && !isAncestor(repo, current, remoteTip) && args.flags.force === undefined) {
-            throw E.shell(`fatal: refusing to fetch into '${dstBranch}' would clobber local commits (not a fast-forward). Use a different destination or -f.`);
+          if (current && !isAncestor(repo, current, remoteTip)
+            && args.flags.force === undefined && !forcePlus) {
+            throw E.shell(`fatal: refusing to fetch into '${shortenRef(dstRef)}' would clobber local commits (not a fast-forward). Use a different destination or -f.`);
           }
-          transferObjects(origin, repo, remoteTip);
+          if (dstBranch !== null && origin.objects[remoteTip]?.type === 'tag') {
+            throw E.shell(`error: cannot update ref '${dstRef}': trying to write non-commit object ${short(remoteTip)} to branch '${dstRef}'`);
+          }
+          transferAnyObject(origin, repo, remoteTip);
           updateRef(repo, dstRef, remoteTip, 'fetch refspec');
           if (repo.refs[HEAD]?.kind === 'symbolic' && repo.refs[HEAD].kind === 'symbolic' && (repo.refs[HEAD] as { target: string }).target === dstRef) {
             checkoutTree(repo, current, remoteTip, { force: true });
           }
-          updated.push(`   ${current ? short(current) : '*'}..${short(remoteTip)}  ${branch} -> ${dstBranch}`);
+          updated.push(`   ${current ? short(current) : '*'}..${short(remoteTip)}  ${shortenRef(srcRef)} -> ${shortenRef(dstRef)}`);
         }
       }
     };
 
     if (refspec) {
-      const [src, dst] = refspec.split(':');
-      if (dst && !isValidShortRefName(dst)) throw E.invalidRefspec(refspec);
-      fetchBranch(src, dst || null);
+      const forcePlus = refspec.startsWith('+');
+      const spec = forcePlus ? refspec.slice(1) : refspec;
+      const [srcRaw, dstRaw] = spec.split(':');
+      if (srcRaw.endsWith('/*') && dstRaw?.endsWith('/*')) {
+        // IMP-290: `+refs/heads/*:refs/heads/*` maps each remote ref onto
+        // the same-named dst ref (checked-out refusal applies per-branch).
+        const srcPrefix = srcRaw.slice(0, -1);
+        const dstPrefix = dstRaw.slice(0, -1);
+        for (const name of Object.keys(origin.refs)) {
+          if (!name.startsWith(srcPrefix)) continue;
+          const dstFull = refspecDst((dstPrefix.startsWith('refs/') ? dstPrefix : branchRef(dstPrefix)) + name.slice(srcPrefix.length));
+          if (dstFull) fetchBranch(name, dstFull, forcePlus);
+        }
+      } else {
+        const dstRef = dstRaw ? refspecDst(dstRaw) : null;
+        if (dstRaw && !dstRef) throw E.invalidRefspec(refspec);
+        const srcRef = refspecSrc(origin, srcRaw);
+        if (srcRef) fetchBranch(srcRef, dstRef, forcePlus);
+      }
     } else {
-      const onlyBranch = args.positionals.find((x) => x !== remoteName && !x.startsWith('-'));
+      let onlyBranch = args.positionals.find((x) => x !== remoteName && !x.startsWith('-'));
+      if (onlyBranch?.startsWith(headsPrefix)) onlyBranch = shortenRef(onlyBranch);
       for (const [name, ref] of Object.entries(origin.refs)) {
         if (!name.startsWith(headsPrefix) || ref.kind !== 'direct') continue;
         const branch = shortenRef(name);
         if (onlyBranch && branch !== onlyBranch) continue;
-        fetchBranch(branch, null);
+        fetchBranch(name, null);
       }
       if (prune) {
         const prefix = `refs/remotes/${remoteName}/`;
@@ -327,61 +371,81 @@ const push: CommandSpec = {
     if (args.flags.delete !== undefined) {
       const name = args.positionals[1] ?? currentBranchName(repo);
       if (!name) throw E.noCommitsYet();
-      if (!origin.refs[branchRef(name)]) throw E.branchNotFound(name);
-      assertNotRemoteHead(origin, name, url);
-      delete origin.refs[branchRef(name)];
-      if (resolveSymbolic(origin, HEAD) === branchRef(name)) delete origin.refs[HEAD];
-      delete repo.refs[remoteRef('origin', name)];
-      out.line(`To ${url}`, ` - [deleted]         ${name}`);
-      out.event({ type: 'ref-deleted', ref: branchRef(name) });
+      // IMP-290: `-d refs/heads/main` ≡ `-d main` (IMP-171 guard applies).
+      const fullDst = name.startsWith('refs/') ? refspecDst(name) : null;
+      if (name.startsWith('refs/') && !fullDst) throw E.invalidRefspec(name);
+      const targetFull = fullDst ?? (origin.refs[branchRef(name)] ? branchRef(name) : origin.refs[tagRef(name)] ? tagRef(name) : branchRef(name));
+      if (!origin.refs[targetFull]) throw E.branchNotFound(shortenRef(targetFull));
+      const slot = targetFull.startsWith(headsPrefix) ? targetFull.slice(headsPrefix.length) : null;
+      if (slot !== null) assertNotRemoteHead(origin, slot, url);
+      delete origin.refs[targetFull];
+      if (resolveSymbolic(origin, HEAD) === targetFull) delete origin.refs[HEAD];
+      if (slot !== null) delete repo.refs[remoteRef('origin', slot)];
+      out.line(`To ${url}`, ` - [deleted]         ${shortenRef(targetFull)}`);
+      out.event({ type: 'ref-deleted', ref: targetFull });
       return;
     }
 
     const rawBranch = args.positionals[1] ?? currentBranchName(repo);
     if (!rawBranch) throw E.noCommitsYet();
     // IMP-095: `git push origin :branch` deletes the remote branch (empty src).
+    // IMP-290: `:refs/heads/main` / `:refs/tags/v1` are the same deletion.
     if (rawBranch.startsWith(':')) {
-      const dst = rawBranch.slice(1);
-      if (!origin.refs[branchRef(dst)]) throw E.branchNotFound(dst);
-      assertNotRemoteHead(origin, dst, url);
-      delete origin.refs[branchRef(dst)];
-      delete repo.refs[remoteRef('origin', dst)];
-      out.line(`To ${url}`, ` - [deleted]         ${dst}`);
-      out.event({ type: 'ref-deleted', ref: branchRef(dst) });
+      const dstFull = refspecDst(rawBranch.slice(1));
+      if (!dstFull) throw E.invalidRefspec(rawBranch);
+      if (!origin.refs[dstFull]) throw E.branchNotFound(shortenRef(dstFull));
+      const slot = dstFull.startsWith(headsPrefix) ? dstFull.slice(headsPrefix.length) : null;
+      if (slot !== null) assertNotRemoteHead(origin, slot, url);
+      delete origin.refs[dstFull];
+      if (slot !== null) delete repo.refs[remoteRef('origin', slot)];
+      out.line(`To ${url}`, ` - [deleted]         ${shortenRef(dstFull)}`);
+      out.event({ type: 'ref-deleted', ref: dstFull });
       return;
     }
-    // IMP-095: `git push origin src:dst` publishes src under a different name.
-    const [srcBranch, dstBranch] = rawBranch.includes(':') ? rawBranch.split(':') : [rawBranch, rawBranch];
-    const branch = srcBranch;
-    const remoteBranch = dstBranch || srcBranch;
-    if (rawBranch.includes(':') && !isValidShortRefName(remoteBranch)) throw E.invalidRefspec(rawBranch);
+    // IMP-095 src:dst rename, generalized (IMP-290): src/dst may be short,
+    // fully qualified, or (src only) HEAD — both normalized to full refs.
+    const hasColon = rawBranch.includes(':');
+    const [srcRaw, dstRaw] = hasColon ? rawBranch.split(':') : [rawBranch, undefined];
+    let dstRef: string | null = null;
+    if (hasColon && dstRaw) {
+      dstRef = refspecDst(dstRaw);
+      if (!dstRef) throw E.invalidRefspec(rawBranch);
+    }
+    const srcFull = refspecSrc(repo, srcRaw);
+    const srcOid = srcFull ? resolveRefToOid(repo, srcFull) : null;
+    if (!srcFull || !srcOid) throw E.branchNotFound(srcRaw);
+    // No colon / empty dst = same name as source (as before); HEAD src =
+    // checked-out branch.
+    dstRef ??= srcFull === HEAD ? currentBranchRef(repo) : srcFull;
+    if (!dstRef) throw E.branchNotFound(srcRaw);
+    const srcLabel = srcFull === HEAD ? HEAD : shortenRef(srcFull);
+    const branch = srcFull.startsWith(headsPrefix) ? srcFull.slice(headsPrefix.length) : srcLabel;
+    const localRef = srcFull.startsWith(headsPrefix) ? srcFull : branchRef(branch);
+    const dstBranch = dstRef.startsWith(headsPrefix) ? dstRef.slice(headsPrefix.length) : null;
+    const srcObj = repo.objects[srcOid];
+    const localTip = srcObj?.type === 'tag' ? srcObj.object : srcOid;
 
-    const localRef = branchRef(branch);
-    const localTip = resolveRefToOid(repo, localRef);
-    if (!localTip) {
-      // IMP-052b: `git push origin <tag>` publishes the tag ref itself.
-      const tagName = `refs/tags/${branch}`;
-      const tagRefObj = repo.refs[tagName];
-      if (tagRefObj?.kind === 'direct') {
-        const tagOid = tagRefObj.target;
-        const tagObj = repo.objects[tagOid];
-        const commitTip = tagObj?.type === 'tag' ? tagObj.object : tagOid;
-        transferObjects(repo, origin, commitTip);
-        if (!origin.objects[tagOid] && tagObj) origin.objects[tagOid] = tagObj;
-        origin.refs[tagName] = { kind: 'direct', target: tagOid };
-        out.line(`To ${url}`, ` * [new tag]         ${branch} -> ${branch}`);
-        out.event({ type: 'pushed', ref: tagName, forced: false });
-        return;
-      }
-      throw E.branchNotFound(branch);
+    if (dstRef.startsWith(tagsPrefix)) {
+      // IMP-052b generalized (IMP-290): a tag dst publishes the source oid
+      // itself (tag object for annotated src, commit otherwise).
+      const remoteTag = resolveRefToOid(origin, dstRef);
+      transferAnyObject(repo, origin, srcOid);
+      origin.refs[dstRef] = { kind: 'direct', target: srcOid };
+      out.line(`To ${url}`, remoteTag
+        ? `   ${short(remoteTag)}..${short(srcOid)}  ${srcLabel} -> ${shortenRef(dstRef)}`
+        : ` * [new tag]         ${srcLabel} -> ${shortenRef(dstRef)}`);
+      out.event({ type: 'pushed', ref: dstRef, forced: false });
+      return;
+    }
+    if (dstBranch !== null && srcObj?.type === 'tag') {
+      throw E.shell(`error: cannot update ref '${dstRef}': trying to write non-commit object ${short(srcOid)} to branch '${dstRef}'`);
     }
 
     if (!args.positionals.length && !repo.upstream[localRef] && args.flags['set-upstream'] === undefined) {
       throw E.noUpstream(branch);
     }
 
-    const remoteRefName = branchRef(remoteBranch);
-    const remoteTip = resolveRefToOid(origin, remoteRefName);
+    const remoteTip = resolveRefToOid(origin, dstRef);
     const force = args.flags.force !== undefined;
     const lease = args.flags['force-with-lease'] !== undefined;
     // Reject unless we're strictly ahead: the remote has work we don't have.
@@ -402,23 +466,26 @@ const push: CommandSpec = {
     }
 
     transferObjects(repo, origin, localTip);
-    origin.refs[remoteRefName] = { kind: 'direct', target: localTip };
-    if (!origin.refs[HEAD]) origin.refs[HEAD] = { kind: 'symbolic', target: localRef };
-    repo.refs[remoteRef('origin', remoteBranch)] = { kind: 'direct', target: localTip };
-    if (args.flags['set-upstream'] !== undefined && remoteBranch === branch) repo.upstream[localRef] = remoteRef('origin', branch);
+    origin.refs[dstRef] = { kind: 'direct', target: srcOid };
+    if (!origin.refs[HEAD]) origin.refs[HEAD] = { kind: 'symbolic', target: srcFull.startsWith(headsPrefix) ? srcFull : dstRef };
+    // IMP-290: tracking follows the normalized dst branch, never raw input.
+    if (dstBranch !== null) repo.refs[remoteRef('origin', dstBranch)] = { kind: 'direct', target: localTip };
+    if (args.flags['set-upstream'] !== undefined && dstRef === srcFull && srcFull.startsWith(headsPrefix)) {
+      repo.upstream[localRef] = remoteRef('origin', branch);
+    }
 
     const count = walkHistory(repo, [localTip]).length;
     out.line(
       `Enumerating objects: ${count}, done.`,
       `To ${url}`,
       remoteTip
-        ? `   ${short(remoteTip)}..${short(localTip)}  ${branch} -> ${remoteBranch}`
-        : ` * [new branch]      ${branch} -> ${remoteBranch}`,
+        ? `   ${short(remoteTip)}..${short(localTip)}  ${srcLabel} -> ${shortenRef(dstRef)}`
+        : ` * [new branch]      ${srcLabel} -> ${shortenRef(dstRef)}`,
     );
     if (args.flags['set-upstream'] !== undefined) {
       out.line(`branch '${branch}' set up to track 'origin/${branch}'.`);
     }
-    out.event({ type: 'pushed', ref: localRef, forced: needsForce && (force || lease) });
+    out.event({ type: 'pushed', ref: dstRef, forced: needsForce && (force || lease) });
   },
 };
 
