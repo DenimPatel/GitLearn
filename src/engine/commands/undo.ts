@@ -5,7 +5,7 @@ import {
   HEAD, headLabel, headOid, resolveSymbolic, shortenRef, updateRef,
 } from '../refs';
 import { firstLine, readBlob, readCommit, short, writeObject } from '../objects';
-import { commitRange, revParse } from '../revparse';
+import { commitRange, resolveRefName, revParse } from '../revparse';
 import { flatTreeOfCommit, writeFlatTree, writeTreeFromIndex } from '../trees';
 import { hasUnmerged, indexFromFlat, indexFlat, indexRemove, indexSet } from '../gitIndex';
 import { hardResetTo, writeFile, deleteFile, worktreeFlat, worktreePaths, ignored } from '../worktree';
@@ -302,17 +302,45 @@ const clean: CommandSpec = {
 
 const reflog: CommandSpec = {
   name: 'reflog', summary: 'Every place HEAD has been — the safety net',
-  syntax: 'git reflog', flags: [{ long: 'all', arg: 'none' }],
+  syntax: 'git reflog [<ref>]  |  git reflog --all', flags: [{ long: 'all', arg: 'none' }],
   concepts: ['reflog', 'recovery', 'nothing-is-lost'],
   handler: ({ world, args, out }) => {
     const repo = requireRepo(world);
-    const which = args.positionals[0] ?? HEAD;
-    if (which !== HEAD && !repo.refs[which] && !repo.refs[`refs/heads/${which}`] && !repo.reflogs[which]) {
-      throw E.shell(`fatal: no reflog for '${which}'`);
+    // IMP-170: `git reflog show [<ref>]` is the same command spelled out.
+    const positionals = args.positionals[0] === 'show' ? args.positionals.slice(1) : args.positionals;
+
+    if (args.flags.all !== undefined) {
+      // Real git: every ref's reflog (HEAD included), interleaved newest-first
+      // across refs and labelled with the FULL ref name. Ties break heads,
+      // then remotes, then HEAD — the order real git groups same-second
+      // entries in (probed against git 2.43).
+      const rows: { ref: string; i: number; ts: number; line: string }[] = [];
+      for (const [ref, entries] of Object.entries(repo.reflogs)) {
+        entries.forEach((e, i) => rows.push({
+          ref, i, ts: e.who.timestamp,
+          line: `${short(e.after)} ${ref}@{${i}}: ${e.message}`,
+        }));
+      }
+      const rank = (ref: string): number => (ref === HEAD ? 2 : ref.startsWith('refs/heads/') ? 0 : 1);
+      rows.sort((a, b) => b.ts - a.ts || rank(a.ref) - rank(b.ref)
+        || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0) || a.i - b.i);
+      for (const r of rows) out.line(r.line);
+      return;
     }
-    const ref = which === HEAD ? HEAD : (resolveSymbolic(repo, which) || (repo.reflogs[which] ? which : HEAD));
-    const entries = repo.reflogs[ref] ?? repo.reflogs[HEAD] ?? [];
-    if (!entries.length) throw E.shell(`warning: log for '${shortenRef(ref)}' only goes back to ${short(headOid(repo) ?? '')}`);
+
+    const which = positionals[0] ?? HEAD;
+    // IMP-170: resolve a short name to its FULL ref first ('main' ->
+    // 'refs/heads/main'). The old code looked up reflogs['main'], missed,
+    // and printed the HEAD reflog mislabelled as the branch's own.
+    const ref = resolveRefName(repo, which);
+    if (!ref) throw E.shell(`fatal: no reflog for '${which}'`);
+    const entries = repo.reflogs[ref] ?? [];
+    if (!entries.length) {
+      // A ref with no log yet (a tag, say) prints nothing in real git; only
+      // an unborn HEAD keeps the old warning.
+      if (ref !== HEAD) return;
+      throw E.shell(`warning: log for '${shortenRef(ref)}' only goes back to ${short(headOid(repo) ?? '')}`);
+    }
     entries.forEach((e, i) => {
       out.line(`${short(e.after)} ${shortenRef(ref)}@{${i}}: ${e.message}`);
     });

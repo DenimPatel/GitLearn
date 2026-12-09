@@ -63,9 +63,37 @@ const branch: CommandSpec = {
       if (!oid) throw E.branchNotFound(from);
       if (!to || !isValidBranchName(to)) throw E.invalidRefName(to ?? '');
       if (repo.refs[branchRef(to)]) throw E.branchExists(to);
-      deleteRef(repo, branchRef(from));
-      repo.refs[branchRef(to)] = { kind: 'direct', target: oid };
-      if (currentBranchRef(repo) === branchRef(from)) setHeadToBranch(repo, branchRef(to), `branch: renamed to ${to}`);
+      // IMP-170: real git moves the whole branch — ref, reflog, upstream
+      // config (branch.<name>.remote/merge, verbatim: merge still names the
+      // old remote branch), and HEAD when it was checked out. The old code
+      // ran deleteRef (dropping reflog + upstream) and assigned a bare ref.
+      const fromRef = branchRef(from);
+      const toRef = branchRef(to);
+      const wasCurrent = currentBranchRef(repo) === fromRef;
+      const oldLog = repo.reflogs[fromRef] ?? [];
+      const oldUpstream = repo.upstream[fromRef];
+      // IMP-170 attempt 2: match the exact subsection (between `branch.` and
+      // the LAST dot), not a prefix — `branch.a.b.remote` is branch `a.b`,
+      // not `a`, and survives renaming `a`. Keys are stored lowercased.
+      const movedConfig = Object.entries(repo.config).filter(([k]) => {
+        const lk = k.toLowerCase();
+        const lastDot = lk.lastIndexOf('.');
+        return lk.startsWith('branch.') && lastDot > 'branch.'.length
+          && lk.slice('branch.'.length, lastDot) === from.toLowerCase();
+      });
+      deleteRef(repo, fromRef);
+      repo.refs[toRef] = { kind: 'direct', target: oid };
+      if (oldUpstream) repo.upstream[toRef] = oldUpstream;
+      for (const [k] of movedConfig) delete repo.config[k];
+      for (const [k, v] of movedConfig) {
+        repo.config[`branch.${to}.${k.slice(k.lastIndexOf('.') + 1)}`] = v;
+      }
+      const renameMsg = `Branch: renamed refs/heads/${from} to refs/heads/${to}`;
+      repo.reflogs[toRef] = [
+        { before: oid, after: oid, who: signature(repo), message: renameMsg },
+        ...oldLog,
+      ];
+      if (wasCurrent) setHeadToBranch(repo, toRef, renameMsg);
       return;
     }
 

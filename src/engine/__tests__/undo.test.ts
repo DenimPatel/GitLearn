@@ -183,6 +183,69 @@ describe('revert', () => {
   });
 });
 
+describe('reflog <ref> and --all (IMP-170)', () => {
+  const branched = (): World => run([
+    'git init',
+    'echo "one" > file.txt', 'git add .', 'git commit -m "one"',
+    'git switch -c feature',
+    'echo "two" > feature.txt', 'git add .', 'git commit -m "two"',
+    'git switch main',
+    'echo "three" > main.txt', 'git add .', 'git commit -m "three"',
+  ]);
+
+  it('git reflog main shows main entries only, labelled main@{n}', () => {
+    const w = branched();
+    const mainEntries = w.local.reflogs['refs/heads/main'] ?? [];
+    expect(mainEntries.length).toBeGreaterThan(0);
+
+    const r = exec(w, 'git reflog main');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toEqual(mainEntries.map((e, i) => `${e.after.slice(0, 7)} main@{${i}}: ${e.message}`));
+    // HEAD-only checkout entries must not leak into a branch reflog.
+    expect(r.stdout.join('\n')).not.toContain('checkout: moving from');
+    expect(r.stdout.join('\n')).not.toContain('feature@{');
+
+    const featEntries = w.local.reflogs['refs/heads/feature'] ?? [];
+    const feat = exec(w, 'git reflog feature');
+    expect(feat.stdout).toEqual(featEntries.map((e, i) => `${e.after.slice(0, 7)} feature@{${i}}: ${e.message}`));
+
+    // Plain reflog (HEAD) and the `show` spelling behave as before / alike.
+    const head = exec(w, 'git reflog');
+    expect(head.stdout.join('\n')).toContain('checkout: moving from feature to main');
+    expect(exec(w, 'git reflog HEAD').stdout).toEqual(head.stdout);
+    expect(exec(w, 'git reflog show main').stdout).toEqual(r.stdout);
+  });
+
+  it('git reflog --all lists every ref reflog, newest first, full-ref labels', () => {
+    const w = branched();
+    const r = exec(w, 'git reflog --all');
+    expect(r.exitCode).toBe(0);
+
+    const expected = new Set<string>();
+    for (const [ref, entries] of Object.entries(w.local.reflogs)) {
+      entries.forEach((e, i) => expected.add(`${e.after.slice(0, 7)} ${ref}@{${i}}: ${e.message}`));
+    }
+    expect(new Set(r.stdout)).toEqual(expected);
+
+    const stamps = r.stdout.map((line) => {
+      const m = line.match(/^\w+ (\S+)@\{(\d+)\}: /)!;
+      return w.local.reflogs[m[1]][Number(m[2])].who.timestamp;
+    });
+    expect(stamps).toEqual([...stamps].sort((a, b) => b - a));
+
+    const joined = r.stdout.join('\n');
+    expect(joined).toContain('refs/heads/main@{0}:');
+    expect(joined).toContain('refs/heads/feature@{0}:');
+    expect(joined).toContain('HEAD@{0}:');
+  });
+
+  it('git reflog <unknown> refuses', () => {
+    const r = exec(branched(), 'git reflog nope');
+    expect(r.exitCode).not.toBe(0);
+    expect(r.stderr.join('\n')).toContain("no reflog for 'nope'");
+  });
+});
+
 describe('amend', () => {
   it('replaces the tip commit rather than editing it', () => {
     let w = threeCommits();

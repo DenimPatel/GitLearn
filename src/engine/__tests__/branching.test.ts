@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { exec, fileLines, graph, oneCommit, run } from './helpers';
-import { branchRef, currentBranchName, headOid, isDetached, tagRef } from '../refs';
+import { branchRef, currentBranchName, headOid, isDetached, resolveRefToOid, tagRef } from '../refs';
 import { mergeBase, isAncestor, mergeBases } from '../merge/mergeBase';
 import { unmergedPaths } from '../gitIndex';
 import { emptyRepo } from '../world';
@@ -325,6 +325,141 @@ describe('ref-name charset parity: @, +, HEAD (IMP-291)', () => {
     const teammate = exec(published, 'teammate push a+b NOTES.md "notes" "m"');
     expect(teammate.exitCode).toBe(0);
     expect(teammate.world.origin!.refs[branchRef('a+b')]).toBeDefined();
+  });
+});
+
+describe('branch -m transfers upstream and reflog (IMP-170)', () => {
+  const publishedFeature = () => run([
+    'git init', 'echo "hello" > README.md', 'git add .', 'git commit -m "initial"',
+    'git remote add origin https://github.com/you/project.git', 'git push -u origin main',
+    'git switch -c feature', 'echo "feat" > f.txt', 'git add .', 'git commit -m "feat"',
+    'git push -u origin feature',
+    'echo "feat2" > g.txt', 'git add .', 'git commit -m "feat2"',
+  ]);
+
+  it('renaming the checked-out branch transfers upstream + reflog and moves HEAD', () => {
+    const w = publishedFeature();
+    const featTip = headOid(w.local)!; // on feature
+    const upstreamBefore = w.local.upstream[branchRef('feature')];
+    const upstreamTip = resolveRefToOid(w.local, upstreamBefore!)!;
+    const logBefore = [...(w.local.reflogs[branchRef('feature')] ?? [])];
+    expect(logBefore.length).toBeGreaterThan(0);
+    const headLogLen = w.local.reflogs['HEAD'].length;
+
+    const r = exec(w, 'git branch -m feature renamed');
+    expect(r.exitCode).toBe(0);
+    const repo = r.world.local;
+
+    // Old name absent everywhere; HEAD follows the rename (real git probe).
+    expect(repo.refs[branchRef('feature')]).toBeUndefined();
+    expect(repo.reflogs[branchRef('feature')]).toBeUndefined();
+    expect(repo.upstream[branchRef('feature')]).toBeUndefined();
+    expect(repo.refs['HEAD']).toEqual({ kind: 'symbolic', target: branchRef('renamed') });
+    expect(currentBranchName(repo)).toBe('renamed');
+
+    // Upstream transferred verbatim: still origin/feature, like real git's
+    // moved branch.<new>.merge=refs/heads/feature config.
+    expect(repo.upstream[branchRef('renamed')]).toBe(upstreamBefore);
+    expect(exec(r.world, 'git rev-parse renamed@{upstream}').stdout).toEqual([upstreamTip]);
+    expect(exec(r.world, 'git rev-parse @{upstream}').stdout).toEqual([upstreamTip]);
+    expect(tryRevParse(repo, 'feature@{upstream}')).toBeNull();
+
+    // Reflog transferred: rename entry on top, then every old entry preserved.
+    const renameMsg = 'Branch: renamed refs/heads/feature to refs/heads/renamed';
+    const logAfter = repo.reflogs[branchRef('renamed')] ?? [];
+    expect(logAfter.map((e) => e.message)).toEqual([renameMsg, ...logBefore.map((e) => e.message)]);
+    expect(logAfter.map((e) => e.after)).toEqual([featTip, ...logBefore.map((e) => e.after)]);
+
+    // HEAD reflog gained the rename entry, history below it preserved.
+    expect(repo.reflogs['HEAD'][0].message).toBe(renameMsg);
+    expect(repo.reflogs['HEAD'].length).toBe(headLogLen + 1);
+
+    // `git reflog <new>` shows that branch's history with renamed@{n} labels.
+    const shown = exec(r.world, 'git reflog renamed');
+    expect(shown.exitCode).toBe(0);
+    expect(shown.stdout).toEqual(
+      logAfter.map((e, i) => `${e.after.slice(0, 7)} renamed@{${i}}: ${e.message}`),
+    );
+    expect(shown.stdout.join('\n')).not.toContain('feature@{');
+    expect(exec(r.world, 'git reflog feature').exitCode).not.toBe(0);
+  });
+
+  it('renaming a non-current branch transfers upstream/reflog/config, leaves HEAD alone; single-arg renames current', () => {
+    const w = run([
+      'git init', 'echo "hello" > README.md', 'git add .', 'git commit -m "initial"',
+      'git remote add origin https://github.com/you/project.git',
+      'git switch -c feature', 'echo "feat" > f.txt', 'git add .', 'git commit -m "feat"',
+      'git push -u origin feature',
+      'git config branch.feature.remote origin',
+      'git config branch.feature.merge refs/heads/feature',
+      'git switch main',
+    ]);
+    const logBefore = [...(w.local.reflogs[branchRef('feature')] ?? [])];
+    const headBefore = [...w.local.reflogs['HEAD']];
+
+    const r = exec(w, 'git branch -m feature feat2');
+    expect(r.exitCode).toBe(0);
+    const repo = r.world.local;
+    expect(repo.refs[branchRef('feature')]).toBeUndefined();
+    expect(repo.reflogs[branchRef('feature')]).toBeUndefined();
+    expect(repo.upstream[branchRef('feature')]).toBeUndefined();
+    expect(repo.upstream[branchRef('feat2')]).toBe('refs/remotes/origin/feature');
+    expect(repo.config['branch.feat2.remote']).toBe('origin');
+    expect(repo.config['branch.feat2.merge']).toBe('refs/heads/feature');
+    expect(repo.config['branch.feature.remote']).toBeUndefined();
+    expect(repo.config['branch.feature.merge']).toBeUndefined();
+    expect(currentBranchName(repo)).toBe('main');
+    expect(repo.reflogs['HEAD'].map((e) => [e.after, e.message]))
+      .toEqual(headBefore.map((e) => [e.after, e.message]));
+    expect((repo.reflogs[branchRef('feat2')] ?? []).map((e) => e.message)).toEqual([
+      'Branch: renamed refs/heads/feature to refs/heads/feat2',
+      ...logBefore.map((e) => e.message),
+    ]);
+
+    // Single-arg form renames the current branch.
+    const r2 = exec(r.world, 'git branch -m currentname');
+    expect(r2.exitCode).toBe(0);
+    expect(currentBranchName(r2.world.local)).toBe('currentname');
+    expect(r2.world.local.refs[branchRef('main')]).toBeUndefined();
+    expect(r2.world.local.reflogs[branchRef('main')]).toBeUndefined();
+    expect(r2.world.local.reflogs[branchRef('currentname')][0].message)
+      .toBe('Branch: renamed refs/heads/main to refs/heads/currentname');
+    expect(r2.world.local.reflogs[branchRef('currentname')].map((e) => e.after))
+      .toContain(headOid(r2.world.local));
+  });
+
+  // IMP-170 attempt 2: config transfer matches the exact branch subsection
+  // (between `branch.` and the LAST dot), not a `branch.<from>.` prefix —
+  // renaming `a` must not steal dotted sibling `a.b`'s keys (real git 2.43).
+  const dottedPair = () => run([
+    'git init', 'echo "hello" > README.md', 'git add .', 'git commit -m "initial"',
+    'git branch a', 'git branch a.b', 'git branch a.b.c',
+    'git config branch.a.remote origin', 'git config branch.a.merge refs/heads/a',
+    'git config branch.a.b.remote upstream', 'git config branch.a.b.merge refs/heads/a.b',
+    'git config branch.a.b.description sibling',
+    'git config branch.a.b.c.remote third', 'git config branch.a.b.c.merge refs/heads/a.b.c',
+  ]);
+  const branchCfg = (w: ReturnType<typeof exec>['world']) =>
+    exec(w, 'git config --list').stdout.filter((l) => l.startsWith('branch.')).sort();
+
+  it('renaming a leaves dotted sibling a.b config intact, transfers a own keys', () => {
+    const r = exec(dottedPair(), 'git branch -m a z');
+    expect(r.exitCode).toBe(0);
+    expect(branchCfg(r.world)).toEqual([
+      'branch.a.b.c.merge=refs/heads/a.b.c', 'branch.a.b.c.remote=third',
+      'branch.a.b.description=sibling', 'branch.a.b.merge=refs/heads/a.b',
+      'branch.a.b.remote=upstream', 'branch.z.merge=refs/heads/a', 'branch.z.remote=origin',
+    ]);
+  });
+
+  it('renaming a.b transfers its own keys to the new name, leaves a intact', () => {
+    const r = exec(dottedPair(), 'git branch -m a.b y');
+    expect(r.exitCode).toBe(0);
+    expect(branchCfg(r.world)).toEqual([
+      'branch.a.b.c.merge=refs/heads/a.b.c', 'branch.a.b.c.remote=third',
+      'branch.a.merge=refs/heads/a', 'branch.a.remote=origin',
+      'branch.y.description=sibling', 'branch.y.merge=refs/heads/a.b', 'branch.y.remote=upstream',
+    ]);
   });
 });
 
