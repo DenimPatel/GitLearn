@@ -603,10 +603,32 @@ const diff: CommandSpec = {
     const head = headOid(repo);
     const staged = hasFlag(args, 'staged', 'cached');
     const dashDashAt = args.raw.search(/\s--(\s|$)/);
+    // IMP-181: a rev range (`A..B` / `A...B`) is not a rev, so without this it
+    // falls through tryRevParse below and is misread as a pathspec matching no
+    // file — `git diff A...B` then exits 0 with no output. Real git diffs
+    // A..B as a plain tree diff and A...B against the merge-base; the
+    // three-dot form is refused honestly here instead of faked (spec choice),
+    // while A..B expands to its two sides so the suggested form really works.
+    // Only tokens before `--` count: after it, `...` is an ordinary pathspec.
+    const preDashDash = dashDashAt === -1 ? args.raw : args.raw.slice(0, dashDashAt);
+    const isRangeToken = (x: string) => x.includes('..') && preDashDash.includes(x);
+    for (const p of args.positionals) {
+      if (!isRangeToken(p) || !p.includes('...')) continue;
+      const [a, b] = p.split('...');
+      const from = a || 'HEAD';
+      const to = b || 'HEAD';
+      throw E.shell(`error: the symmetric form '${p}' (A...B) is unsupported for git diff in this simulator. Use 'git diff ${from}..${to}' or 'git diff ${to}..${from}' instead.`);
+    }
     const pathFilters = dashDashAt === -1
-      ? args.positionals.filter((x) => tryRevParse(repo, x) === null)
+      ? args.positionals.filter((x) => tryRevParse(repo, x) === null && !isRangeToken(x))
       : args.raw.slice(dashDashAt).trim().split(/\s+/).slice(1);
-    const revArgs = args.positionals.filter((x) => tryRevParse(repo, x) !== null);
+    const revArgs: string[] = [];
+    for (const x of args.positionals) {
+      if (isRangeToken(x)) {
+        const [a, b] = x.split('..');
+        revArgs.push(a || 'HEAD', b || 'HEAD');
+      } else if (tryRevParse(repo, x) !== null) revArgs.push(x);
+    }
     const wantStat = args.flags.stat !== undefined;
     const wantShortstat = args.flags.shortstat !== undefined;
 

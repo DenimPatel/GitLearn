@@ -116,6 +116,109 @@ describe('the diff matrix', () => {
   });
 });
 
+describe('git diff ranges (IMP-181)', () => {
+  const diverged = () => run([
+    'git init',
+    'echo "base" > README.md',
+    'git add README.md',
+    'git commit -m "base"',
+    'git switch -c feature',
+    'echo "feature-line" > README.md',
+    'git add README.md',
+    'git commit -m "feature change"',
+    'git switch main',
+    'echo "main-line" > README.md',
+    'git add README.md',
+    'git commit -m "main change"',
+  ]);
+
+  it('refuses git diff A...B honestly instead of exiting 0 with no output', () => {
+    const w = diverged();
+    const r = exec(w, 'git diff main...feature');
+    expect(r.exitCode).not.toBe(0);
+    expect(r.stdout).toEqual([]);
+    const err = r.stderr.join('\n');
+    expect(err).toContain('symmetric');
+    expect(err).toContain('main...feature');
+    expect(err).toContain('git diff main..feature');
+    expect(err).toContain('git diff feature..main');
+    expect(r.world).toBe(w);
+  });
+
+  it('refuses every three-dot form: flags, pathspec, open-ended, unknown revs', () => {
+    const w = diverged();
+    for (const cmd of [
+      'git diff --stat main...feature',
+      'git diff --shortstat main...feature',
+      'git diff --cached main...feature',
+      'git diff --staged main...feature',
+      'git diff main...feature -- README.md',
+      'git diff ...feature',
+      'git diff main...',
+      'git diff HEAD...feature',
+      'git diff nope...alsonope',
+    ]) {
+      const r = exec(w, cmd);
+      expect(r.exitCode, cmd).not.toBe(0);
+      expect(r.stdout, cmd).toEqual([]);
+      expect(r.stderr.join('\n'), cmd).toContain('...');
+      expect(r.stderr.join('\n'), cmd).toContain('symmetric');
+    }
+    const open = exec(w, 'git diff ...feature');
+    expect(open.stderr.join('\n')).toContain('git diff HEAD..feature');
+  });
+
+  it('git diff A..B diffs A to B and B..A reverses it, like real git', () => {
+    const w = diverged();
+    const fwd = exec(w, 'git diff main..feature');
+    expect(fwd.exitCode).toBe(0);
+    expect(fwd.stdout.join('\n')).toContain('-main-line');
+    expect(fwd.stdout.join('\n')).toContain('+feature-line');
+
+    const rev = exec(w, 'git diff feature..main');
+    expect(rev.exitCode).toBe(0);
+    expect(rev.stdout.join('\n')).toContain('-feature-line');
+    expect(rev.stdout.join('\n')).toContain('+main-line');
+
+    const stat = exec(w, 'git diff --stat main..feature');
+    expect(stat.exitCode).toBe(0);
+    expect(stat.stdout.join('\n')).toContain('README.md');
+
+    const pathspec = exec(w, 'git diff main..feature -- README.md');
+    expect(pathspec.exitCode).toBe(0);
+    expect(pathspec.stdout.join('\n')).toContain('+feature-line');
+
+    // Open-ended two-dot defaults the missing side to HEAD (here main).
+    const open = exec(w, 'git diff ..feature');
+    expect(open.exitCode).toBe(0);
+    expect(open.stdout.join('\n')).toContain('+feature-line');
+
+    // The two-argument form keeps working alongside the range form.
+    const twoArg = exec(w, 'git diff main feature');
+    expect(twoArg.exitCode).toBe(0);
+    expect(twoArg.stdout.join('\n')).toContain('-main-line');
+    expect(twoArg.stdout.join('\n')).toContain('+feature-line');
+
+    // An unknown side is an error, never a silent empty diff.
+    const bad = exec(w, 'git diff nope..feature');
+    expect(bad.exitCode).not.toBe(0);
+    expect(bad.stderr.join('\n')).toContain('nope');
+  });
+
+  it('three dots in a pathspec after -- diffs the file instead of refusing', () => {
+    const w = run([
+      'git init',
+      'echo "v1" > a...b.txt',
+      'git add .',
+      'git commit -m "base"',
+      'echo "v2" > a...b.txt',
+    ]);
+    const r = exec(w, 'git diff -- a...b.txt');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.join('\n')).toContain('+v2');
+  });
+});
+
 describe('git add -u / --update (tracked files only)', () => {
   const base = () => run([
     'git init',
