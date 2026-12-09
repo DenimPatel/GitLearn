@@ -130,13 +130,19 @@ export default function App() {
   const leaveWelcome = () => { lesson.dismissIntro(); setShowWelcome(false); };
 
   // IMP-116: replaying the intro on a returning learner offers a way back in.
+  // IMP-226: a brand-new learner (intro never seen, nothing completed) gets no
+  // Continue button duplicating Skip intro. currentLessonId alone is not
+  // progress — useLesson writes it back on mount before any real progress.
   const resumeTarget = (() => {
     const p = lesson.progress;
+    if (!p.seenIntro && p.completedLessons.length === 0) return undefined;
     if (p.currentLessonId && LESSONS_BY_ID[p.currentLessonId]) return LESSONS_BY_ID[p.currentLessonId];
     return LESSONS.find((l) => !p.completedLessons.includes(l.id)) ?? LESSONS[LESSONS.length - 1];
   })();
   const resumeTitle = resumeTarget?.title;
-  const resumeLesson = resumeTarget ? () => goToLesson(resumeTarget.id) : undefined;
+  // IMP-226: must go through the leaveWelcome funnel — goToLesson alone leaves
+  // the showWelcome gate keeping <Welcome/> mounted, so the button looked dead.
+  const resumeLesson = resumeTarget ? () => { leaveWelcome(); goToLesson(resumeTarget.id); } : undefined;
 
   const lessonPanel = (
     <LessonPanel

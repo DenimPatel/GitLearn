@@ -7,8 +7,8 @@ import { LESSONS } from '../../curriculum/lessons';
 /**
  * The first thing a newcomer sees. Deliberately almost empty: a sentence of
  * framing and a single terminal, because the workbench — graph, three trees,
- * inspector, 43 lessons — reads as a wall of machinery to someone who has never
- * run a Git command.
+ * inspector and the whole curriculum — reads as a wall of machinery to someone
+ * who has never run a Git command.
  *
  * The engine here is its own instance, so nothing typed on this screen touches
  * the lesson world.
@@ -23,9 +23,14 @@ export function Welcome({ onStart, onResume, resumeTitle }: { onStart: () => voi
   const commandsRun = engine.entries.filter((e) => e.command !== 'clear' && e.command !== 'reset').length;
   const beat = Math.min(commandsRun, 2);
 
+  // IMP-226: `ls` in the empty starter folder prints nothing (like a real
+  // shell), which reads as a silent no-op — the post-ls beat says it instead.
+  const ranLs = engine.entries.some((e) => /^ls(\s|$)/.test(e.command));
+  const folderEmpty = Object.keys(engine.world.local.worktree.files).length === 0;
+
   const prompts = [
     { chip: 'ls', line: <>Type <code className="font-mono text-accent">ls</code> and press Enter to see what is in the folder.</> },
-    { chip: 'git status', line: <>Now <code className="font-mono text-accent">git status</code>. It is going to refuse — that is the interesting part.</> },
+    { chip: 'git status', line: <>{ranLs && folderEmpty ? <>Nothing was listed — the folder is empty. </> : null}Now <code className="font-mono text-accent">git status</code>. It is going to refuse — that is the interesting part.</> },
   ] as const;
 
   return (
@@ -91,7 +96,7 @@ export function Welcome({ onStart, onResume, resumeTitle }: { onStart: () => voi
           )}
           {beat >= 2 && (
             <span className="text-[11.5px] text-fg-subtle">
-              {LESSONS.length} lessons, from your first commit to rebasing.
+              {LESSONS.length} lessons, from your first commit to modern Git and putting it all together.
             </span>
           )}
         </div>
