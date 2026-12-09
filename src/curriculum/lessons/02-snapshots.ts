@@ -442,7 +442,7 @@ already tracked, ignoring it does nothing.`,
     steps: [
       {
         id: 'noise',
-        doneWhen: 'debug.log no longer appears as untracked',
+        doneWhen: 'secrets.env exists in the working directory',
         goal: 'Create a file that should not be tracked: secrets.env.',
         suggested: ['echo "API_KEY=hunter2" > secrets.env'],
         hints: ['`echo "API_KEY=hunter2" > secrets.env`'],
@@ -458,6 +458,7 @@ already tracked, ignoring it does nothing.`,
       },
       {
         id: 'ignore',
+        doneWhen: 'secrets.env no longer appears as untracked',
         goal: 'Create a .gitignore listing secrets.env, then check status again.',
         detail:
           'secrets.env disappears from the listing. Notice .gitignore itself appears instead — you do want to commit that one.',

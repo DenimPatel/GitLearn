@@ -137,7 +137,7 @@ then make one more commit and watch the author change.`,
       },
       {
         id: 'commit',
-        doneWhen: 'the commit count becomes 1',
+        doneWhen: 'the commit count becomes 4',
         goal: 'Make a commit and see the new author attached to it.',
         suggested: [
           'echo "a note" > notes.txt',

@@ -88,6 +88,37 @@ describe('lessons', () => {
   }
 });
 
+describe('IMP-212 content literals', () => {
+  const lesson = (id: string) => {
+    const found = LESSONS.find((l) => l.id === id);
+    expect(found, `lesson "${id}"`).toBeDefined();
+    return found!;
+  };
+
+  it('telling-git commit doneWhen counts the 4th commit (small-history has 3)', () => {
+    const step = lesson('telling-git-who-you-are').steps.find((s) => s.id === 'commit');
+    expect(step?.doneWhen).toBe('the commit count becomes 4');
+  });
+
+  it('gitignore doneWhen texts name secrets.env, never debug.log', () => {
+    const steps = lesson('gitignore').steps;
+    expect(steps.find((s) => s.id === 'noise')?.doneWhen).toContain('secrets.env');
+    expect(steps.find((s) => s.id === 'ignore')?.doneWhen).toBe(
+      'secrets.env no longer appears as untracked',
+    );
+    expect(JSON.stringify(steps)).not.toContain('debug.log');
+  });
+
+  it('fetch-refspec intro names add-login and outro has no glued typo', () => {
+    const found = lesson('fetch-refspec');
+    expect(found.intro).toContain('add-login:review');
+    expect(found.intro).toContain('`add-login`');
+    expect(found.intro).not.toContain('`feature`');
+    expect(found.outro).toContain('general-purpose cherry-pick');
+    expect(found.outro).not.toContain('general-purposeCherry-pick');
+  });
+});
+
 describe('curriculum shape', () => {
   it('counts are stable and match the README (IMP-039)', async () => {
     const { default: readme } = await import('../../../README.md?raw');

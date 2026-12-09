@@ -325,7 +325,7 @@ are getting and why.`,
     intro: `A refspec is \`<src>:<dst>\`. Plain \`git fetch\` uses the default refspec
 (remote branches → remote-tracking refs, touching none of your branches).
 \`git fetch origin add-login:review\` additionally deposits the remote's
-\`feature\` into a local branch named \`review\` — the classic "check out
+\`add-login\` into a local branch named \`review\` — the classic "check out
 their work in progress without disturbing mine".
 
 When branches are deleted on the server, your \`origin/*\` tracking refs
@@ -346,6 +346,6 @@ linger. \`git fetch --prune\` removes exactly those stale pointers.`,
         hints: ['`git push origin :add-login` deletes it remotely; `git fetch --prune` cleans your pointers.'],
         check: c.remoteTrackingMissing('add-login') },
     ],
-    outro: 'Refspecs make fetch a general-purposeCherry-pick of remote state; prune keeps your picture of the server honest.',
+    outro: 'Refspecs make fetch a general-purpose cherry-pick of remote state; prune keeps your picture of the server honest.',
   },
 ];
